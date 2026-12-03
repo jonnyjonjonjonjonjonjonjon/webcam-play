@@ -23,8 +23,10 @@ balloons, bubbles and light using your whole body.
 | 🎈 Balloon party | Keep the balloons up. Hit the big ones hard and they pop into little ones. |
 | 🫧 Bubble bath | Bubbles float up, wobble when your hands get close, and pop when you touch them. |
 | 🌈 Light painting | Moving leaves a rainbow trail that slowly changes colour. Clap to wipe it. |
+| 🗿 Statue challenge | Strike a pose and freeze while feathers tickle, a fly lands on a nose and silly noises go off. A wobble meter over each head fills when you move; the last statue standing wins the crown. Anyone who wobbles out becomes a Tickler and can wave feathers at the others. Playing alone? Try to beat your best time. |
+| 🦋 Butterfly landing | Stand very still and butterflies (and the odd bird) land on your head, nose, shoulders and hands. Stay still and they fly into the jar; move and they all flutter off. |
 
-Keyboard shortcuts: **H** home · **1–5** pick a game · **Space** shockwave ·
+Keyboard shortcuts: **H** home · **1–7** pick a game · **Space** shockwave ·
 **F** full screen · **M** sound on/off · **V** camera view (video, glowing
 silhouette, or dark) · **D** debug overlay. Clicking the screen also makes a
 shockwave. There's a "play with the mouse" option if there's no camera.
@@ -55,10 +57,13 @@ web server (`python3 -m http.server`) and go to `http://localhost:8000`.
 - `js/main.js`: app shell, home menu, hand-hover buttons, main loop.
 - `js/fx.js`: spark bursts and clap shockwaves (`fx.push(obj)` applies them).
 - `js/audio.js`: small synth for pops, boings and whooshes (no sound files).
+- `js/modes/stillness.js`: shared by the Stillness games: per-person wobble
+  (body speed in shoulder-widths per second), landing spots, silly sounds.
+  Press **D** in those games to see each person's wobble number when tuning.
 - `js/modes/*.js`: one file per game. A mode has `init`, `update(dt, app)`, `draw(ctx)`.
 - `vendor/mediapipe`, `models`: MediaPipe library and models, copied in so nothing
   depends on outside CDNs.
 
-URL options: `#snow`, `#confetti`, `#balloons`, `#bubbles`, `#paint` open a game
+URL options: `#snow`, `#confetti`, `#balloons`, `#bubbles`, `#paint`, `#statue`, `#butterflies` open a game
 directly; `?autostart` skips the start screen; `?mouse` skips the camera;
 `?nofs` skips full screen.

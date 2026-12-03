@@ -1,0 +1,416 @@
+// Camera + body tracking.
+//
+// Two MediaPipe models run on every new camera frame:
+//  - Selfie segmenter: a person/not-person mask for everyone in view. This is the
+//    "body as collider": particles and balloons bounce off it.
+//  - Pose landmarker: skeleton points for up to 4 people. Used for hands (menu
+//    hovering, swats), body velocity (hit strength) and clap detection.
+//
+// Everything is stored in *mirrored* space, so it lines up with the mirrored
+// video the players see.
+
+import { FilesetResolver, ImageSegmenter, PoseLandmarker } from '../vendor/mediapipe/vision_bundle.mjs';
+
+const GRID_W = 160; // collision grid resolution (height follows camera aspect)
+const KEY_POINTS = [0, 11, 12, 13, 14, 15, 16, 19, 20, 23, 24, 25, 26, 27, 28]; // nose, shoulders, elbows, wrists, hands, hips, knees, ankles
+
+export class Tracker {
+  constructor() {
+    this.video = document.createElement('video');
+    this.video.playsInline = true;
+    this.video.muted = true;
+    this.ready = false;      // models + camera running
+    this.cameraOn = false;
+    this.status = 'idle';
+    this.error = null;
+
+    this.gw = GRID_W;
+    this.gh = 90;
+    this.mask = new Float32Array(this.gw * this.gh);
+    this.prevMask = new Float32Array(this.gw * this.gh);
+    this.motion = new Float32Array(this.gw * this.gh);
+    this.segCanvas = document.createElement('canvas');
+    this.segCtx = this.segCanvas.getContext('2d', { willReadFrequently: true });
+
+    this.persons = [];       // [{id, pts:[{x,y,vx,vy,vis}] (normalized mirrored), lastSeen}]
+    this.claps = [];         // clap events since last read: {u, v}
+    this.lastVideoTime = -1;
+    this.lastTrackTime = 0;
+    this.trackFps = 0;
+    this.nextPersonId = 1;
+    this.trackCost = 0;
+    this.lastTrackEnd = 0;
+  }
+
+  async start(onStatus = () => {}) {
+    const set = (s) => { this.status = s; onStatus(s); };
+    try {
+      set('Asking for the camera…');
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+        audio: false,
+      });
+      this.video.srcObject = stream;
+      await this.video.play();
+      this.cameraOn = true;
+      const vw = this.video.videoWidth || 1280, vh = this.video.videoHeight || 720;
+      this.gh = Math.round(GRID_W * vh / vw);
+      this.mask = new Float32Array(this.gw * this.gh);
+      this.prevMask = new Float32Array(this.gw * this.gh);
+      this.motion = new Float32Array(this.gw * this.gh);
+      this.segCanvas.width = this.gw * 2;
+      this.segCanvas.height = this.gh * 2;
+
+      set('Waking up the magic…');
+      const base = new URL('../', import.meta.url).href;
+      const fileset = await FilesetResolver.forVisionTasks(base + 'vendor/mediapipe/wasm');
+      this.segmenter = await createWithFallback((delegate) => ImageSegmenter.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: base + 'models/selfie_segmenter.tflite', delegate },
+        runningMode: 'VIDEO',
+        outputConfidenceMasks: true,
+        outputCategoryMask: false,
+      }));
+      this.pose = await createWithFallback((delegate) => PoseLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: base + 'models/pose_landmarker_lite.task', delegate },
+        runningMode: 'VIDEO',
+        numPoses: 4,
+        minPoseDetectionConfidence: 0.5,
+        minPosePresenceConfidence: 0.5,
+        minTrackingConfidence: 0.5,
+      }));
+      this.ready = true;
+      set('ready');
+    } catch (err) {
+      console.error(err);
+      this.error = err;
+      set(err && err.name === 'NotAllowedError' ? 'Camera was blocked' : 'Camera not available');
+    }
+  }
+
+  // Run the models if the camera has a new frame. Call once per animation frame.
+  update(now) {
+    if (!this.ready) return;
+    const v = this.video;
+    if (v.readyState < 2 || v.currentTime === this.lastVideoTime) return;
+    // On slow computers keep the animation smooth: spend at most about half the time tracking.
+    if (now - this.lastTrackEnd < this.trackCost) return;
+    this.lastVideoTime = v.currentTime;
+    const t0 = performance.now();
+    const dt = this.lastTrackTime ? Math.min(0.2, (now - this.lastTrackTime) / 1000) : 1 / 30;
+    this.lastTrackTime = now;
+    this.trackFps = this.trackFps * 0.9 + (1 / Math.max(dt, 0.001)) * 0.1;
+
+    // Segmentation on a small mirrored copy of the frame.
+    const c = this.segCtx, cw = this.segCanvas.width, ch = this.segCanvas.height;
+    c.save();
+    c.translate(cw, 0);
+    c.scale(-1, 1);
+    c.drawImage(v, 0, 0, cw, ch);
+    c.restore();
+    try {
+      this.segmenter.segmentForVideo(this.segCanvas, now, (res) => {
+        const m = res.confidenceMasks && res.confidenceMasks[0];
+        if (m) this.ingestMask(m.getAsFloat32Array(), cw, ch);
+      });
+    } catch (e) { console.warn('segment failed', e); }
+
+    // Pose.
+    try {
+      const res = this.pose.detectForVideo(v, now);
+      this.ingestPoses(res.landmarks || [], dt, now);
+    } catch (e) { console.warn('pose failed', e); }
+    const t1 = performance.now();
+    this.trackCost = this.trackCost * 0.8 + (t1 - t0) * 0.2;
+    this.lastTrackEnd = t1;
+  }
+
+  ingestMask(data, cw, ch) {
+    const { gw, gh } = this;
+    const tmp = this.prevMask;
+    this.prevMask = this.mask;
+    this.mask = tmp;
+    const m = this.mask, p = this.prevMask, mo = this.motion;
+    for (let gy = 0; gy < gh; gy++) {
+      const sy = gy * 2;
+      for (let gx = 0; gx < gw; gx++) {
+        const sx = gx * 2;
+        const i0 = sy * cw + sx;
+        const val = (data[i0] + data[i0 + 1] + data[i0 + cw] + data[i0 + cw + 1]) * 0.25;
+        const i = gy * gw + gx;
+        m[i] = val;
+        const d = Math.abs(val - p[i]);
+        mo[i] = Math.max(d, mo[i] * 0.6);
+      }
+    }
+  }
+
+  ingestPoses(list, dt, now) {
+    const prev = this.persons;
+    const next = [];
+    for (const lms of list) {
+      // Mirror x so it matches what people see.
+      const nose = lms[0];
+      const nx = 1 - nose.x, ny = nose.y;
+      // Match with the closest previous person (by nose) to keep velocities steady.
+      let best = null, bestD = 0.15;
+      for (const p of prev) {
+        if (p.taken) continue;
+        const d = Math.hypot(p.pts[0].x - nx, p.pts[0].y - ny);
+        if (d < bestD) { bestD = d; best = p; }
+      }
+      const person = best || { id: this.nextPersonId++, pts: lms.map(() => ({ x: 0, y: 0, vx: 0, vy: 0, vis: 0 })), handHist: [], lastClap: 0 };
+      if (best) best.taken = true;
+      for (let i = 0; i < lms.length; i++) {
+        const l = lms[i], pt = person.pts[i];
+        const x = 1 - l.x, y = l.y;
+        if (best) {
+          const vx = (x - pt.x) / dt, vy = (y - pt.y) / dt;
+          pt.vx = pt.vx * 0.4 + vx * 0.6;
+          pt.vy = pt.vy * 0.4 + vy * 0.6;
+          pt.x = pt.x * 0.25 + x * 0.75;
+          pt.y = pt.y * 0.25 + y * 0.75;
+        } else {
+          pt.x = x; pt.y = y; pt.vx = 0; pt.vy = 0;
+        }
+        pt.vis = l.visibility ?? 1;
+      }
+      person.lastSeen = now;
+      this.detectClap(person, now);
+      next.push(person);
+    }
+    for (const p of next) delete p.taken;
+    this.persons = next;
+  }
+
+  detectClap(person, now) {
+    const P = person.pts;
+    const ls = P[11], rs = P[12], lw = P[15], rw = P[16];
+    if (lw.vis < 0.4 || rw.vis < 0.4) return;
+    const shoulder = Math.max(0.03, Math.hypot(ls.x - rs.x, ls.y - rs.y));
+    const d = Math.hypot(lw.x - rw.x, lw.y - rw.y) / shoulder;
+    const h = person.handHist;
+    h.push({ t: now, d });
+    while (h.length && now - h[0].t > 400) h.shift();
+    if (d < 0.55 && now - person.lastClap > 500) {
+      let maxD = 0;
+      for (const e of h) maxD = Math.max(maxD, e.d);
+      // Hands came together quickly from apart.
+      if (maxD > 1.3) {
+        person.lastClap = now;
+        this.claps.push({ u: (lw.x + rw.x) / 2, v: (lw.y + rw.y) / 2 });
+        h.length = 0;
+      }
+    }
+  }
+
+  takeClaps() {
+    const c = this.claps;
+    this.claps = [];
+    return c;
+  }
+}
+
+async function createWithFallback(make) {
+  try {
+    return await make('GPU');
+  } catch (e) {
+    console.warn('GPU delegate failed, using CPU', e);
+    return await make('CPU');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Body: the tracker's data mapped to screen pixels, plus a mouse "body" for
+// playing without a camera. This is what game modes talk to.
+
+export class Body {
+  constructor(tracker) {
+    this.t = tracker;
+    this.W = 1; this.H = 1;
+    this.ox = 0; this.oy = 0; this.dw = 1; this.dh = 1;
+    this.mouse = { x: -1, y: -1, vx: 0, vy: 0, active: false, lastMove: 0, r: 60 };
+    this.hands = [];          // [{x, y, vx, vy, speed, id}]
+    this.points = [];         // key landmarks in px with velocity
+    this.engulfDt = 1 / 30;
+    this.peopleCount = 0;
+  }
+
+  layout(W, H) {
+    this.W = W; this.H = H;
+    const v = this.t.video;
+    const vw = v.videoWidth || 16, vh = v.videoHeight || 9;
+    const s = Math.max(W / vw, H / vh);
+    this.dw = vw * s; this.dh = vh * s;
+    this.ox = (W - this.dw) / 2; this.oy = (H - this.dh) / 2;
+    this.mouse.r = Math.max(40, H * 0.07);
+  }
+
+  // normalized mirrored camera coords -> screen px
+  toScreen(u, v) { return [this.ox + u * this.dw, this.oy + v * this.dh]; }
+
+  // Call once per frame after tracker.update
+  refresh(now) {
+    const t = this.t;
+    this.hands.length = 0;
+    this.points.length = 0;
+    const sx = this.dw, sy = this.dh;
+    let people = 0;
+    for (const p of t.persons) {
+      if (now - p.lastSeen > 700) continue;
+      people++;
+      for (const i of KEY_POINTS) {
+        const pt = p.pts[i];
+        if (pt.vis < 0.3) continue;
+        const [x, y] = this.toScreen(pt.x, pt.y);
+        this.points.push({ x, y, vx: pt.vx * sx, vy: pt.vy * sy });
+      }
+      for (const [w, idx] of [[15, 19], [16, 20]]) {
+        const a = p.pts[w], b = p.pts[idx];
+        if (a.vis < 0.4) continue;
+        // Hand centre: a little past the wrist toward the fingers.
+        const u = a.x + (b.x - a.x) * 1.2, v = a.y + (b.y - a.y) * 1.2;
+        const [x, y] = this.toScreen(u, v);
+        const vx = a.vx * sx, vy = a.vy * sy;
+        this.hands.push({ x, y, vx, vy, speed: Math.hypot(vx, vy), id: p.id * 10 + w });
+      }
+    }
+    this.peopleCount = people;
+    const m = this.mouse;
+    m.active = m.x >= 0 && now - m.lastMove < 4000;
+    if (m.active) {
+      this.points.push({ x: m.x, y: m.y, vx: m.vx, vy: m.vy });
+      this.hands.push({ x: m.x, y: m.y, vx: m.vx, vy: m.vy, speed: Math.hypot(m.vx, m.vy), id: -1, mouse: true });
+    }
+    m.vx *= 0.8; m.vy *= 0.8;
+  }
+
+  // Person-ness at a screen point, 0..1 (bilinear). Includes the mouse blob.
+  sample(x, y) {
+    let val = 0;
+    const t = this.t;
+    if (t.ready) {
+      const gx = ((x - this.ox) / this.dw) * t.gw - 0.5;
+      const gy = ((y - this.oy) / this.dh) * t.gh - 0.5;
+      if (gx >= 0 && gy >= 0 && gx < t.gw - 1 && gy < t.gh - 1) {
+        const ix = gx | 0, iy = gy | 0, fx = gx - ix, fy = gy - iy;
+        const i = iy * t.gw + ix, m = t.mask;
+        val = (m[i] * (1 - fx) + m[i + 1] * fx) * (1 - fy) + (m[i + t.gw] * (1 - fx) + m[i + t.gw + 1] * fx) * fy;
+      }
+    }
+    const mo = this.mouse;
+    if (mo.active) {
+      const d = Math.hypot(x - mo.x, y - mo.y);
+      if (d < mo.r) val = Math.max(val, Math.min(1, (mo.r - d) / (mo.r * 0.3)));
+    }
+    return val;
+  }
+
+  inside(x, y) { return this.sample(x, y) > 0.5; }
+
+  // How much the body changed around a point recently (0..1).
+  motionAt(x, y) {
+    const t = this.t;
+    let val = 0;
+    if (t.ready) {
+      const gx = Math.floor(((x - this.ox) / this.dw) * t.gw);
+      const gy = Math.floor(((y - this.oy) / this.dh) * t.gh);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const X = gx + dx, Y = gy + dy;
+        if (X >= 0 && Y >= 0 && X < t.gw && Y < t.gh) val = Math.max(val, t.motion[Y * t.gw + X]);
+      }
+    }
+    const mo = this.mouse;
+    if (mo.active && Math.hypot(x - mo.x, y - mo.y) < mo.r * 1.5) val = Math.max(val, Math.min(1, Math.hypot(mo.vx, mo.vy) / 1500));
+    return val;
+  }
+
+  // Velocity of the body near a point, from nearby tracked points (px/s).
+  velocityAt(x, y, radius = this.H * 0.18) {
+    let sx = 0, sy = 0, sw = 0;
+    for (const p of this.points) {
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d > radius) continue;
+      const w = 1 - d / radius;
+      sx += p.vx * w; sy += p.vy * w; sw += w;
+    }
+    return sw > 0 ? [sx / sw, sy / sw] : [0, 0];
+  }
+
+  // Find the shortest way out of the body from (x,y). Returns [nx, ny, dist] or null.
+  escape(x, y, maxDist = this.H * 0.3) {
+    const step = Math.max(3, this.H / 150);
+    let best = null;
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2;
+      const nx = Math.cos(a), ny = Math.sin(a);
+      for (let d = step; d <= maxDist; d += step) {
+        if (best && d >= best[2]) break;
+        if (!this.inside(x + nx * d, y + ny * d)) { best = [nx, ny, d]; break; }
+      }
+    }
+    return best;
+  }
+
+  // Bounce a round object off the body. obj: {x,y,vx,vy}. Returns hit info or null.
+  // bounce: restitution. Hit strength follows how fast the body was moving.
+  collide(obj, r = 0, bounce = 0.6) {
+    // Probe the centre and points around the rim.
+    let ix = 0, iy = 0, n = 0;
+    const probes = r > 4 ? 8 : 0;
+    if (this.inside(obj.x, obj.y)) { n++; }
+    for (let k = 0; k < probes; k++) {
+      const a = (k / probes) * Math.PI * 2;
+      const px = obj.x + Math.cos(a) * r, py = obj.y + Math.sin(a) * r;
+      if (this.inside(px, py)) { ix += Math.cos(a); iy += Math.sin(a); n++; }
+    }
+    if (!n) return null;
+
+    let nx, ny, depth;
+    const esc = this.escape(obj.x, obj.y);
+    if (esc && (!probes || this.inside(obj.x, obj.y))) {
+      [nx, ny, depth] = esc;
+      depth += r;
+    } else if (probes && (ix || iy)) {
+      const l = Math.hypot(ix, iy);
+      nx = -ix / l; ny = -iy / l;
+      depth = r * 0.5;
+      // nudge out until rim is clear
+      for (let s = 0; s < 12; s++) {
+        let any = false;
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2;
+          if (this.inside(obj.x + nx * depth + Math.cos(a) * r, obj.y + ny * depth + Math.sin(a) * r)) { any = true; break; }
+        }
+        if (!any) break;
+        depth += r * 0.25;
+      }
+    } else {
+      nx = 0; ny = -1; depth = r + 4;
+    }
+    obj.x += nx * depth;
+    obj.y += ny * depth;
+
+    // Body velocity: tracked limbs nearby, plus how far the edge moved into us this frame.
+    let [bvx, bvy] = this.velocityAt(obj.x, obj.y);
+    const pushSpeed = Math.min(1600, (depth / this.engulfDt) * 0.5);
+    const bn = bvx * nx + bvy * ny;
+    if (bn < pushSpeed) { bvx += nx * (pushSpeed - bn) * 0.5; bvy += ny * (pushSpeed - bn) * 0.5; }
+
+    const rvx = obj.vx - bvx, rvy = obj.vy - bvy;
+    const vn = rvx * nx + rvy * ny;
+    let impact = 0;
+    if (vn < 0) {
+      obj.vx -= (1 + bounce) * vn * nx;
+      obj.vy -= (1 + bounce) * vn * ny;
+      impact = -vn;
+    }
+    // Moving limbs carry objects with them.
+    const bnn = bvx * nx + bvy * ny;
+    if (obj.vx * nx + obj.vy * ny < bnn) {
+      obj.vx += nx * (bnn - (obj.vx * nx + obj.vy * ny));
+      obj.vy += ny * (bnn - (obj.vx * nx + obj.vy * ny));
+    }
+    impact = Math.max(impact, Math.hypot(bvx, bvy));
+    return { nx, ny, impact };
+  }
+}

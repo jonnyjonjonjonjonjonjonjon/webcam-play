@@ -1,0 +1,9 @@
+# MediaPipe Tasks Vision (vendored)
+
+`@mediapipe/tasks-vision` version 1.2.3 from npm, Apache License 2.0
+(https://github.com/google-ai-edge/mediapipe). Copied here so the app works
+without depending on a CDN.
+
+Models in `/models` are Google's published MediaPipe models (Apache 2.0):
+- `pose_landmarker_lite.task`: body skeleton for up to 4 people
+- `selfie_segmenter.tflite`: person outline (the body collider)

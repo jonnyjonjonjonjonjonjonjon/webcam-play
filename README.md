@@ -1,2 +1,64 @@
-# webcam-play
-Webcam movement games and party visuals for the browser
+# Webcam Play
+
+Movement games and party visuals for the browser. Stand in front of a laptop
+webcam (or a laptop plugged into the TV) and play with snow, confetti,
+balloons, bubbles and light using your whole body.
+
+**Play it:** https://jonnyjonjonjonjonjonjonjon.github.io/webcam-play/
+(works once GitHub Pages is switched on, see below)
+
+## How to play
+
+1. Open the link in **Chrome** or **Edge** on the laptop.
+2. Press **Start** and click **Allow** when it asks for the camera.
+3. Step back so the camera can see you (2–3 metres is about right; it can see up to 4 people).
+4. **Pick a game** by holding your hand over a picture for about a second, or click it with the mouse.
+5. **Go back** by holding a hand over the 🏠 in the top-left corner. The ⏭️ top-right corner skips to the next game.
+6. **Clap** to send a shockwave that blasts everything away. In Light painting, a clap wipes the picture.
+
+| Game | What happens |
+| --- | --- |
+| ❄️ Snowstorm | Snow bounces off you and piles up on your head and arms. Shake it off! |
+| 🎉 Confetti storm | Same, with party confetti. |
+| 🎈 Balloon party | Keep the balloons up. Hit the big ones hard and they pop into little ones. |
+| 🫧 Bubble bath | Bubbles float up, wobble when your hands get close, and pop when you touch them. |
+| 🌈 Light painting | Moving leaves a rainbow trail that slowly changes colour. Clap to wipe it. |
+
+Keyboard shortcuts: **H** home · **1–5** pick a game · **Space** shockwave ·
+**F** full screen · **M** sound on/off · **V** camera view (video, glowing
+silhouette, or dark) · **D** debug overlay. Clicking the screen also makes a
+shockwave. There's a "play with the mouse" option if there's no camera.
+
+The camera picture never leaves the computer: all the tracking runs inside the browser.
+
+### On the TV
+
+Plug the laptop into the TV with HDMI, open the link, press **F** for full
+screen and put the laptop below or above the TV facing the room. Good light
+on the players (not a bright window behind them) helps tracking a lot.
+
+## Switching on GitHub Pages (one-time)
+
+1. Repo **Settings → General**, scroll to the **Danger Zone**, **Change visibility → Public**.
+2. Repo **Settings → Pages**. Under **Build and deployment** choose **Deploy from a branch**, branch **main**, folder **/ (root)**, then **Save**.
+3. Wait a minute or two and open the link above. Every change merged into `main` goes live automatically.
+
+## How it works (for developers)
+
+Plain HTML + JavaScript, no build step. Open `index.html` through any static
+web server (`python3 -m http.server`) and go to `http://localhost:8000`.
+
+- `js/tracker.js`: camera, MediaPipe selfie segmentation (the body mask used as a
+  collider) and pose landmarker (hands, limb speed, clap detection). `Body` maps
+  it to screen pixels and offers `sample`, `collide`, `velocityAt`, `motionAt`.
+  Hit strength comes from how fast the body edge moved plus nearby limb speed.
+- `js/main.js`: app shell, home menu, hand-hover buttons, main loop.
+- `js/fx.js`: spark bursts and clap shockwaves (`fx.push(obj)` applies them).
+- `js/audio.js`: small synth for pops, boings and whooshes (no sound files).
+- `js/modes/*.js`: one file per game. A mode has `init`, `update(dt, app)`, `draw(ctx)`.
+- `vendor/mediapipe`, `models`: MediaPipe library and models, copied in so nothing
+  depends on outside CDNs.
+
+URL options: `#snow`, `#confetti`, `#balloons`, `#bubbles`, `#paint` open a game
+directly; `?autostart` skips the start screen; `?mouse` skips the camera;
+`?nofs` skips full screen.

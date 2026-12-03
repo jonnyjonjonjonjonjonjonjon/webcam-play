@@ -1,0 +1,400 @@
+// Webcam Play: app shell, home menu, hand-hover controls and the main loop.
+
+import { Tracker, Body } from './tracker.js';
+import { Sfx } from './audio.js';
+import { Fx } from './fx.js';
+import { makeStorm } from './modes/storm.js';
+import { balloons } from './modes/balloons.js';
+import { bubbles } from './modes/bubbles.js';
+import { paint } from './modes/paint.js';
+
+const MODES = [makeStorm('snow'), makeStorm('confetti'), balloons, bubbles, paint];
+const HOLD_MENU = 1.2;   // seconds a hand must hover to pick a tile
+const HOLD_CORNER = 1.5; // seconds to trigger a corner button
+
+class App {
+  constructor() {
+    this.canvas = document.getElementById('stage');
+    this.ctx = this.canvas.getContext('2d');
+    this.tracker = new Tracker();
+    this.body = new Body(this.tracker);
+    this.sfx = new Sfx();
+    this.fx = new Fx(this);
+    this.mode = null;          // null = home menu
+    this.view = 'video';       // video | silhouette | dark
+    this.debug = false;
+    this.hover = new Map();    // target id -> progress 0..1
+    this.targets = [];
+    this.last = performance.now();
+    this.fps = 60;
+    this.message = '';
+    this.toast = { text: '', t: 0 };
+    this.homeBg = makeStorm('confetti');
+    this.silCanvas = document.createElement('canvas');
+    this.silCtx = this.silCanvas.getContext('2d');
+
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+    this.bindInput();
+    this.homeBg.init(this);
+    requestAnimationFrame((t) => this.frame(t));
+  }
+
+  resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+    this.W = Math.round(window.innerWidth * dpr);
+    this.H = Math.round(window.innerHeight * dpr);
+    this.dpr = dpr;
+    this.canvas.width = this.W;
+    this.canvas.height = this.H;
+    this.body.layout(this.W, this.H);
+    if (this.mode && this.mode.resize) this.mode.resize(this.W, this.H);
+    if (this.homeBg.p) this.homeBg.resize(this.W, this.H);
+    this.layoutTargets();
+  }
+
+  layoutTargets() {
+    const { W, H } = this;
+    this.targets = [];
+    if (!this.mode) {
+      const n = MODES.length;
+      const cols = W / H > 1.3 ? 3 : 2;
+      const rows = Math.ceil(n / cols);
+      const areaTop = H * 0.24, areaH = H * 0.62;
+      const gap = H * 0.03;
+      const th = Math.min((areaH - gap * (rows - 1)) / rows, H * 0.3);
+      const tw = Math.min(th * 1.35, (W * 0.9 - gap * (cols - 1)) / cols);
+      MODES.forEach((m, i) => {
+        const r = Math.floor(i / cols), c = i % cols;
+        const inRow = Math.min(cols, n - r * cols);
+        const rowW = inRow * tw + (inRow - 1) * gap;
+        const x = (W - rowW) / 2 + c * (tw + gap);
+        const y = areaTop + r * (th + gap);
+        this.targets.push({ id: 'mode:' + m.id, x, y, w: tw, h: th, mode: m, hold: HOLD_MENU });
+      });
+    } else {
+      const s = Math.max(70, H * 0.13);
+      this.targets.push({ id: 'home', x: 0, y: 0, w: s, h: s, corner: 'home', hold: HOLD_CORNER });
+      this.targets.push({ id: 'next', x: W - s, y: 0, w: s, h: s, corner: 'next', hold: HOLD_CORNER });
+    }
+    this.hover.clear();
+  }
+
+  bindInput() {
+    const toCanvas = (e) => [e.clientX * this.dpr, e.clientY * this.dpr];
+    let lastT = 0;
+    this.canvas.addEventListener('pointermove', (e) => {
+      const [x, y] = toCanvas(e);
+      const m = this.body.mouse, now = performance.now();
+      const dt = Math.max(0.008, (now - lastT) / 1000);
+      if (m.x >= 0 && dt < 0.2) { m.vx = m.vx * 0.5 + ((x - m.x) / dt) * 0.5; m.vy = m.vy * 0.5 + ((y - m.y) / dt) * 0.5; }
+      m.x = x; m.y = y; m.lastMove = now; lastT = now;
+    });
+    this.canvas.addEventListener('pointerleave', () => { this.body.mouse.x = -1; });
+    this.canvas.addEventListener('pointerdown', (e) => {
+      this.sfx.unlock();
+      const [x, y] = toCanvas(e);
+      this.body.mouse.lastMove = performance.now();
+      const t = this.targets.find((t) => x >= t.x && x <= t.x + t.w && y >= t.y && y <= t.y + t.h);
+      if (t) this.activate(t);
+      else if (this.mode) this.fx.shockwave(x, y);
+    });
+    window.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      if (k === 'escape' || k === 'h') this.goHome();
+      else if (k >= '1' && k <= String(MODES.length)) this.setMode(MODES[+k - 1]);
+      else if (k === ' ') { e.preventDefault(); this.fx.shockwave(this.W / 2, this.H / 2); }
+      else if (k === 'm') { this.sfx.muted = !this.sfx.muted; this.say(this.sfx.muted ? 'Sound off' : 'Sound on'); }
+      else if (k === 'v') { this.view = { video: 'silhouette', silhouette: 'dark', dark: 'video' }[this.view]; this.say('View: ' + this.view); }
+      else if (k === 'd') this.debug = !this.debug;
+      else if (k === 'f') toggleFullscreen();
+      else if (k === 'n' && this.mode) this.nextMode();
+    });
+    window.addEventListener('hashchange', () => {
+      const m = MODES.find((m) => '#' + m.id === location.hash);
+      if (m && m !== this.mode) this.setMode(m);
+      if (!location.hash && this.mode) this.goHome();
+    });
+  }
+
+  say(text) { this.toast = { text, t: 2.5 }; }
+
+  activate(t) {
+    this.sfx.select();
+    this.fx.burst(t.x + t.w / 2, t.y + t.h / 2, { count: 30, speed: 500, size: 6 });
+    if (t.mode) this.setMode(t.mode);
+    else if (t.corner === 'home') this.goHome();
+    else if (t.corner === 'next') this.nextMode();
+  }
+
+  setMode(m) {
+    this.fx.clear();
+    this.mode = m;
+    m.init(this);
+    this.layoutTargets();
+    this.say(m.hint);
+    if (location.hash !== '#' + m.id) history.replaceState(null, '', '#' + m.id);
+  }
+
+  nextMode() {
+    const i = MODES.indexOf(this.mode);
+    this.setMode(MODES[(i + 1) % MODES.length]);
+  }
+
+  goHome() {
+    this.fx.clear();
+    this.mode = null;
+    this.layoutTargets();
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+
+  frame(now) {
+    const rawDt = Math.max(0.001, (now - this.last) / 1000);
+    const dt = Math.min(1 / 30, rawDt);
+    this.last = now;
+    this.fps = this.fps * 0.95 + (1 / rawDt) * 0.05;
+    this.body.engulfDt = dt;
+
+    this.tracker.update(now);
+    this.body.layout(this.W, this.H);
+    this.body.refresh(now);
+    for (const c of this.tracker.takeClaps()) {
+      const [x, y] = this.body.toScreen(c.u, c.v);
+      this.fx.shockwave(x, y);
+    }
+
+    this.updateHover(dt);
+    this.fx.update(dt);
+    const scene = this.mode || this.homeBg;
+    scene.update(dt, this);
+    if (this.toast.t > 0) this.toast.t -= dt;
+
+    this.draw(scene);
+    requestAnimationFrame((t) => this.frame(t));
+  }
+
+  updateHover(dt) {
+    const hands = this.body.hands.filter((h) => !h.mouse);
+    for (const t of this.targets) {
+      // Corner buttons get a generous hit area; tiles use their own box.
+      const inside = hands.some((h) => h.x >= t.x && h.x <= t.x + t.w && h.y >= t.y && h.y <= t.y + t.h);
+      let p = this.hover.get(t.id) || 0;
+      p = inside ? p + dt / t.hold : Math.max(0, p - dt * 1.5);
+      if (p >= 1) { this.hover.set(t.id, 0); this.activate(t); return; }
+      this.hover.set(t.id, p);
+    }
+  }
+
+  draw(scene) {
+    const { ctx, W, H } = this;
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#0b0820';
+    ctx.fillRect(0, 0, W, H);
+    this.drawBackground(scene);
+    scene.draw(ctx, this);
+    this.fx.draw(ctx);
+    this.drawHands();
+    if (!this.mode) this.drawHome();
+    else this.drawCorners();
+    this.drawToast();
+    if (this.debug) this.drawDebug();
+  }
+
+  drawBackground(scene) {
+    const { ctx, W, H, body, tracker } = this;
+    const v = tracker.video;
+    if (!tracker.cameraOn) {
+      const g = ctx.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, '#1a1040'); g.addColorStop(1, '#0b0820');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      return;
+    }
+    if (this.view === 'video') {
+      ctx.save();
+      ctx.translate(body.ox + body.dw, body.oy);
+      ctx.scale(-1, 1);
+      ctx.drawImage(v, 0, 0, body.dw, body.dh);
+      ctx.restore();
+      ctx.fillStyle = `rgba(8,6,30,${scene.videoDim ?? 0.45})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+    if ((this.view === 'silhouette' || this.debug) && tracker.ready) this.drawSilhouette();
+  }
+
+  drawSilhouette() {
+    const { tracker: t, body, ctx } = this;
+    if (this.silCanvas.width !== t.gw) { this.silCanvas.width = t.gw; this.silCanvas.height = t.gh; this.silImg = this.silCtx.createImageData(t.gw, t.gh); }
+    const d = this.silImg.data;
+    for (let i = 0; i < t.gw * t.gh; i++) {
+      const m = t.mask[i];
+      d[i * 4] = 90; d[i * 4 + 1] = 120 + m * 80; d[i * 4 + 2] = 255; d[i * 4 + 3] = m > 0.5 ? 150 : m * 80;
+    }
+    this.silCtx.putImageData(this.silImg, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(this.silCanvas, body.ox, body.oy, body.dw, body.dh);
+  }
+
+  drawHands() {
+    const { ctx, H } = this;
+    for (const h of this.body.hands) {
+      if (h.mouse) continue;
+      const r = H * 0.03;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const g = ctx.createRadialGradient(h.x, h.y, 0, h.x, h.y, r * 2);
+      g.addColorStop(0, 'rgba(255,255,255,0.9)');
+      g.addColorStop(0.4, 'rgba(120,220,255,0.5)');
+      g.addColorStop(1, 'rgba(120,220,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(h.x, h.y, r * 2, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  drawHome() {
+    const { ctx, W, H } = this;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `800 ${H * 0.09}px "Baloo 2", system-ui, sans-serif`;
+    ctx.fillStyle = '#fff';
+    ctx.shadowColor = 'rgba(255,80,180,0.8)';
+    ctx.shadowBlur = H * 0.03;
+    ctx.fillText('Webcam Play', W / 2, H * 0.12);
+    ctx.shadowBlur = 0;
+    for (const t of this.targets) {
+      const p = this.hover.get(t.id) || 0;
+      const m = t.mode;
+      const grow = 1 + p * 0.06;
+      const cx = t.x + t.w / 2, cy = t.y + t.h / 2;
+      const w = t.w * grow, h = t.h * grow;
+      ctx.save();
+      ctx.translate(cx, cy);
+      roundRect(ctx, -w / 2, -h / 2, w, h, H * 0.03);
+      ctx.fillStyle = 'rgba(20,14,50,0.72)';
+      ctx.fill();
+      ctx.lineWidth = H * 0.006;
+      ctx.strokeStyle = m.color;
+      ctx.stroke();
+      if (p > 0) {
+        // progress bar fills along the bottom
+        ctx.save();
+        roundRect(ctx, -w / 2, -h / 2, w, h, H * 0.03);
+        ctx.clip();
+        ctx.fillStyle = m.color;
+        ctx.globalAlpha = 0.45;
+        ctx.fillRect(-w / 2, h / 2 - h * p, w, h * p);
+        ctx.restore();
+      }
+      ctx.font = `${h * 0.42}px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif`;
+      ctx.fillStyle = '#fff';
+      ctx.fillText(m.icon, 0, -h * 0.1);
+      ctx.font = `700 ${h * 0.13}px "Baloo 2", system-ui, sans-serif`;
+      ctx.fillText(m.title, 0, h * 0.33);
+      ctx.restore();
+    }
+    ctx.font = `600 ${H * 0.03}px "Baloo 2", system-ui, sans-serif`;
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    const t = this.tracker;
+    let line;
+    if (t.ready) line = 'Hold your hand over a picture to pick it  •  Clap for a shockwave!';
+    else if (t.status === 'idle') line = 'Playing with the mouse  •  Click a picture to pick it';
+    else if (t.status === 'ready') line = '';
+    else line = t.status + (t.error ? '  •  You can still play with the mouse' : '');
+    ctx.fillText(line, W / 2, H * 0.94);
+    ctx.restore();
+  }
+
+  drawCorners() {
+    const { ctx, H } = this;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const t of this.targets) {
+      const p = this.hover.get(t.id) || 0;
+      const cx = t.x + t.w / 2, cy = t.y + t.h / 2, r = t.w * 0.36;
+      ctx.globalAlpha = 0.55 + p * 0.45;
+      ctx.fillStyle = 'rgba(20,14,50,0.7)';
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+      ctx.lineWidth = H * 0.005;
+      ctx.stroke();
+      if (p > 0) {
+        ctx.strokeStyle = '#ffd60a';
+        ctx.lineWidth = H * 0.012;
+        ctx.beginPath(); ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2); ctx.stroke();
+      }
+      ctx.fillStyle = '#fff';
+      ctx.font = `${r * 0.95}px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif`;
+      ctx.fillText(t.corner === 'home' ? '🏠' : '⏭️', cx, cy + r * 0.05);
+    }
+    ctx.restore();
+  }
+
+  drawToast() {
+    if (this.toast.t <= 0) return;
+    const { ctx, W, H } = this;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, this.toast.t);
+    ctx.font = `700 ${H * 0.04}px "Baloo 2", system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const w = ctx.measureText(this.toast.text).width + H * 0.08;
+    roundRect(ctx, W / 2 - w / 2, H * 0.86, w, H * 0.08, H * 0.04);
+    ctx.fillStyle = 'rgba(20,14,50,0.8)';
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.fillText(this.toast.text, W / 2, H * 0.9);
+    ctx.restore();
+  }
+
+  drawDebug() {
+    const { ctx, H } = this;
+    ctx.save();
+    ctx.fillStyle = '#0f0';
+    for (const p of this.body.points) { ctx.fillRect(p.x - 4, p.y - 4, 8, 8); }
+    ctx.font = `${H * 0.025}px monospace`;
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'left';
+    const t = this.tracker;
+    ctx.fillText(`fps ${this.fps.toFixed(0)}  tracking ${t.trackFps.toFixed(0)}  people ${this.body.peopleCount}  ${t.status}`, 10, H - 14);
+    ctx.restore();
+  }
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function toggleFullscreen() {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+  else document.exitFullscreen?.();
+}
+
+// ---------------------------------------------------------------------------
+
+const app = new App();
+window.app = app; // handy for debugging
+
+const startEl = document.getElementById('start');
+const params = new URLSearchParams(location.search);
+
+function begin(useCamera) {
+  startEl.classList.add('hidden');
+  app.sfx.unlock();
+  if (!params.has('nofs')) toggleFullscreen();
+  if (useCamera) app.tracker.start((s) => { if (s !== 'ready') app.say(s); });
+  const m = MODES.find((m) => '#' + m.id === location.hash);
+  if (m) app.setMode(m);
+}
+
+document.getElementById('go').addEventListener('click', () => begin(true));
+document.getElementById('mouse').addEventListener('click', () => begin(false));
+if (params.has('autostart')) begin(!params.has('mouse'));

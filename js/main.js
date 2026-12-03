@@ -7,8 +7,9 @@ import { makeStorm } from './modes/storm.js';
 import { balloons } from './modes/balloons.js';
 import { bubbles } from './modes/bubbles.js';
 import { paint } from './modes/paint.js';
+import { party } from './modes/party.js';
 
-const MODES = [makeStorm('snow'), makeStorm('confetti'), balloons, bubbles, paint];
+const MODES = [makeStorm('snow'), makeStorm('confetti'), balloons, bubbles, paint, party];
 const HOLD_MENU = 1.2;   // seconds a hand must hover to pick a tile
 const HOLD_CORNER = 1.5; // seconds to trigger a corner button
 
@@ -101,6 +102,7 @@ class App {
     });
     window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();
+      if (this.mode && this.mode.key && this.mode.key(k, this)) { e.preventDefault(); return; }
       if (k === 'escape' || k === 'h') this.goHome();
       else if (k >= '1' && k <= String(MODES.length)) this.setMode(MODES[+k - 1]);
       else if (k === ' ') { e.preventDefault(); this.fx.shockwave(this.W / 2, this.H / 2); }
@@ -128,6 +130,7 @@ class App {
   }
 
   setMode(m) {
+    if (this.mode && this.mode !== m && this.mode.exit) this.mode.exit(this);
     this.fx.clear();
     this.mode = m;
     m.init(this);
@@ -137,11 +140,13 @@ class App {
   }
 
   nextMode() {
+    if (this.mode && this.mode.next && this.mode.next(this)) return; // modes with their own scenes
     const i = MODES.indexOf(this.mode);
     this.setMode(MODES[(i + 1) % MODES.length]);
   }
 
   goHome() {
+    if (this.mode && this.mode.exit) this.mode.exit(this);
     this.fx.clear();
     this.mode = null;
     this.layoutTargets();

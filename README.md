@@ -23,8 +23,23 @@ balloons, bubbles and light using your whole body.
 | 🎈 Balloon party | Keep the balloons up. Hit the big ones hard and they pop into little ones. |
 | 🫧 Bubble bath | Bubbles float up, wobble when your hands get close, and pop when you touch them. |
 | 🌈 Light painting | Moving leaves a rainbow trail that slowly changes colour. Clap to wipe it. |
+| 🪩 Party visuals | Hands-free scenes that move with the music the laptop hears: Neon tunnel, Fireworks show, Levels and waveforms, Galaxy swirl. |
 
-Keyboard shortcuts: **H** home · **1–5** pick a game · **Space** shockwave ·
+### Party visuals
+
+1. Pick 🪩 **Party visuals** and click **Allow** when the browser asks for the microphone.
+2. Play music out loud near the laptop (a speaker, the TV or a phone all work).
+3. Beats pulse the tunnel, launch fireworks and spin the galaxy. When a song
+   builds up, a yellow meter appears in the bottom-left; when the drop hits,
+   everything goes big.
+4. Scenes change by themselves every 2½ minutes, or when there's a gap between
+   songs. ⏭️ (or the → key) skips to the next scene.
+
+If there's no microphone, it plays a built-in demo beat instead.
+Party keys: **← →** change scene · **S** change style in Levels and waveforms ·
+**C** auto-change on/off · **B** swap between microphone and demo beat.
+
+Keyboard shortcuts: **H** home · **1–6** pick a game · **Space** shockwave ·
 **F** full screen · **M** sound on/off · **V** camera view (video, glowing
 silhouette, or dark) · **D** debug overlay. Clicking the screen also makes a
 shockwave. There's a "play with the mouse" option if there's no camera.
@@ -54,11 +69,19 @@ web server (`python3 -m http.server`) and go to `http://localhost:8000`.
   Hit strength comes from how fast the body edge moved plus nearby limb speed.
 - `js/main.js`: app shell, home menu, hand-hover buttons, main loop.
 - `js/fx.js`: spark bursts and clap shockwaves (`fx.push(obj)` applies them).
+- `js/beat.js`: music listening, shared by any music mode. `getMusic(app)` gives
+  one `Music` instance: `start()` opens the microphone (or the demo beat),
+  `update(dt)` each frame, then read `bass/mid/high/volume` (0..1, self-normalising),
+  `bands` (spectrum), `wave`, `beat`/`pulse`/`bpm`, `tension` (build-up), `drop`
+  and `songStart`, or subscribe with `on('beat'|'drop'|'song', fn)`.
+- `js/modes/party.js` + `js/party/*.js`: party visuals. Each scene has
+  `init(W,H)`, `update(dt, music, W, H)`, `draw(ctx, W, H, music)`. Modes can
+  also define `next()` (handles ⏭️ itself), `key(k)` and `exit()`.
 - `js/audio.js`: small synth for pops, boings and whooshes (no sound files).
 - `js/modes/*.js`: one file per game. A mode has `init`, `update(dt, app)`, `draw(ctx)`.
 - `vendor/mediapipe`, `models`: MediaPipe library and models, copied in so nothing
   depends on outside CDNs.
 
-URL options: `#snow`, `#confetti`, `#balloons`, `#bubbles`, `#paint` open a game
-directly; `?autostart` skips the start screen; `?mouse` skips the camera;
+URL options: `#snow`, `#confetti`, `#balloons`, `#bubbles`, `#paint`, `#party` open a game
+directly; `?demo` uses the demo beat instead of the microphone; `?cycle=30` changes party scene every 30 s; `?autostart` skips the start screen; `?mouse` skips the camera;
 `?nofs` skips full screen.

@@ -9,8 +9,11 @@ import { bubbles } from './modes/bubbles.js';
 import { paint } from './modes/paint.js';
 import { statue } from './modes/statue.js';
 import { butterflies } from './modes/butterflies.js';
+import { slice } from './modes/slice.js';
+import { asteroids } from './modes/asteroids.js';
+import { pinata } from './modes/pinata.js';
 
-const MODES = [makeStorm('snow'), makeStorm('confetti'), balloons, bubbles, paint, statue, butterflies];
+const MODES = [makeStorm('snow'), makeStorm('confetti'), balloons, bubbles, paint, statue, butterflies, slice, asteroids, pinata];
 const HOLD_MENU = 1.2;   // seconds a hand must hover to pick a tile
 const HOLD_CORNER = 1.5; // seconds to trigger a corner button
 

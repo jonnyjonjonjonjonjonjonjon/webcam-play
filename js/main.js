@@ -371,7 +371,7 @@ class App {
     ctx.fillStyle = '#fff';
     ctx.textAlign = 'left';
     const t = this.tracker;
-    ctx.fillText(`fps ${this.fps.toFixed(0)}  tracking ${t.trackFps.toFixed(0)}  model ${t.poseModel || '-'} ${(t.poseMs || 0).toFixed(0)}ms  people ${this.body.peopleCount}  ${t.status}`, 10, H - 14);
+    ctx.fillText(`fps ${this.fps.toFixed(0)}  tracking ${t.trackFps.toFixed(0)}  model ${t.poseModel || "-"} tiles ${t.grid || "-"} ${(t.poseMs || 0).toFixed(0)}ms  people ${this.body.peopleCount}/${t.numPoses}  ${t.status}`, 10, H - 14);
     ctx.restore();
   }
 }

@@ -7,7 +7,7 @@
 // 0.5–1; a wave or a step 2 and up.
 
 const WOBBLE_POINTS = [0, 11, 12, 13, 14, 15, 16, 23, 24];
-export const PLAYER_COLORS = ['#ffd60a', '#4cc9f0', '#ff4d6d', '#06d6a0', '#b388ff', '#ff9f1c'];
+export const PLAYER_COLORS = ['#ffd60a', '#4cc9f0', '#ff4d6d', '#06d6a0', '#b388ff', '#ff9f1c', '#f15bb5', '#a7f070'];
 
 export class People {
   constructor() {

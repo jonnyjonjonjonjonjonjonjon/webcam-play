@@ -11,7 +11,7 @@ balloons, bubbles and light using your whole body.
 
 1. Open the link in **Chrome** or **Edge** on the laptop.
 2. Press **Start** and click **Allow** when it asks for the camera.
-3. Step back so the camera can see you (2–3 metres is about right; it can see up to 4 people).
+3. Step back so the camera can see you (2–3 metres is about right; it can track up to 8 people).
 4. **Pick a game** by holding your hand over a picture for about a second, or click it with the mouse.
 5. **Go back** by holding a hand over the 🏠 in the top-left corner. The ⏭️ top-right corner skips to the next game.
 6. **Clap** to send a shockwave that blasts everything away. In Light painting, a clap wipes the picture.
@@ -94,5 +94,5 @@ web server (`python3 -m http.server`) and go to `http://localhost:8000`.
 
 URL options: `#snow`, `#confetti`, `#balloons`, `#bubbles`, `#paint`, `#statue`,
 `#butterflies`, `#slice`, `#asteroids`, `#pinata`, `#party` open a game
-directly; `?pose=lite` or `?pose=full` picks the body-tracking model (normally automatic); `?demo` uses the demo beat instead of the microphone; `?cycle=30` changes party scene every 30 s; `?autostart` skips the start screen; `?mouse` skips the camera;
+directly; `?pose=lite` or `?pose=full` picks the body-tracking model (normally automatic); `?people=6` sets the most people tracked (default 8; the view is split into tiles to find everyone, and a slow computer uses fewer tiles); `?cpu` forces CPU tracking for testing; `?demo` uses the demo beat instead of the microphone; `?cycle=30` changes party scene every 30 s; `?autostart` skips the start screen; `?mouse` skips the camera;
 `?nofs` skips full screen.

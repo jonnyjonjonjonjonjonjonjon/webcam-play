@@ -12,8 +12,9 @@ import { butterflies } from './modes/butterflies.js';
 import { slice } from './modes/slice.js';
 import { asteroids } from './modes/asteroids.js';
 import { pinata } from './modes/pinata.js';
+import { party } from './modes/party.js';
 
-const MODES = [makeStorm('snow'), makeStorm('confetti'), balloons, bubbles, paint, statue, butterflies, slice, asteroids, pinata];
+const MODES = [makeStorm('snow'), makeStorm('confetti'), balloons, bubbles, paint, statue, butterflies, slice, asteroids, pinata, party];
 const HOLD_MENU = 1.2;   // seconds a hand must hover to pick a tile
 const HOLD_CORNER = 1.5; // seconds to trigger a corner button
 
@@ -63,7 +64,7 @@ class App {
     this.targets = [];
     if (!this.mode) {
       const n = MODES.length;
-      const cols = W / H > 1.3 ? 3 : 2;
+      const cols = W / H > 1.3 ? (n > 9 ? 4 : 3) : (n > 8 ? 3 : 2);
       const rows = Math.ceil(n / cols);
       const areaTop = H * 0.24, areaH = H * 0.62;
       const gap = H * 0.03;
@@ -106,8 +107,10 @@ class App {
     });
     window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();
+      if (this.mode && this.mode.key && this.mode.key(k, this)) { e.preventDefault(); return; }
       if (k === 'escape' || k === 'h') this.goHome();
-      else if (k >= '1' && k <= String(MODES.length)) this.setMode(MODES[+k - 1]);
+      else if (/^[0-9]$/.test(k) && MODES[(+k + 9) % 10]) this.setMode(MODES[(+k + 9) % 10]); // 1–9, 0 = 10th
+      else if (k === 'p') this.setMode(party);
       else if (k === ' ') { e.preventDefault(); this.fx.shockwave(this.W / 2, this.H / 2); }
       else if (k === 'm') { this.sfx.muted = !this.sfx.muted; this.say(this.sfx.muted ? 'Sound off' : 'Sound on'); }
       else if (k === 'v') { this.view = { video: 'silhouette', silhouette: 'dark', dark: 'video' }[this.view]; this.say('View: ' + this.view); }
@@ -133,6 +136,7 @@ class App {
   }
 
   setMode(m) {
+    if (this.mode && this.mode !== m && this.mode.exit) this.mode.exit(this);
     this.fx.clear();
     this.mode = m;
     m.init(this);
@@ -142,11 +146,13 @@ class App {
   }
 
   nextMode() {
+    if (this.mode && this.mode.next && this.mode.next(this)) return; // modes with their own scenes
     const i = MODES.indexOf(this.mode);
     this.setMode(MODES[(i + 1) % MODES.length]);
   }
 
   goHome() {
+    if (this.mode && this.mode.exit) this.mode.exit(this);
     this.fx.clear();
     this.mode = null;
     this.layoutTargets();

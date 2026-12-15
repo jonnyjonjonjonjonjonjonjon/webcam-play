@@ -94,5 +94,5 @@ web server (`python3 -m http.server`) and go to `http://localhost:8000`.
 
 URL options: `#snow`, `#confetti`, `#balloons`, `#bubbles`, `#paint`, `#statue`,
 `#butterflies`, `#slice`, `#asteroids`, `#pinata`, `#party` open a game
-directly; `?pose=lite` or `?pose=full` picks the body-tracking model (normally automatic); `?people=6` sets the most people tracked (default 8, drops to 6 then 4 if the computer is slow); `?demo` uses the demo beat instead of the microphone; `?cycle=30` changes party scene every 30 s; `?autostart` skips the start screen; `?mouse` skips the camera;
+directly; `?pose=lite` or `?pose=full` picks the body-tracking model (normally automatic); `?people=6` sets the most people tracked (default 8; the view is split into tiles to find everyone, and a slow computer uses fewer tiles); `?cpu` forces CPU tracking for testing; `?demo` uses the demo beat instead of the microphone; `?cycle=30` changes party scene every 30 s; `?autostart` skips the start screen; `?mouse` skips the camera;
 `?nofs` skips full screen.

@@ -15,10 +15,23 @@ const GRID_W = 160; // collision grid resolution (height follows camera aspect)
 const KEY_POINTS = [0, 11, 12, 13, 14, 15, 16, 19, 20, 23, 24, 25, 26, 27, 28]; // nose, shoulders, elbows, wrists, hands, hips, knees, ankles
 const LIMB_POINTS = new Set([13, 14, 15, 16, 19, 20, 25, 26, 27, 28]); // parts that swing and hit things
 const POSE_MODELS = { full: 'models/pose_landmarker_full.task', lite: 'models/pose_landmarker_lite.task' };
-const SLOW_POSE_MS = 38; // if the full model takes longer than this per frame, switch to lite
-const MAX_PEOPLE = Math.max(1, Math.min(10, +new URLSearchParams(location.search).get('people') || 8));
-const MIN_PEOPLE = 4;    // never drop below this when cutting the player count to keep speed up
-const SLOW_LITE_MS = 45; // lite model still this slow: track fewer people
+const QS = new URLSearchParams(location.search);
+const MAX_PEOPLE = Math.max(1, Math.min(10, +QS.get('people') || 8));
+const SLOW_POSE_MS = 40; // pose tracking slower than this per frame: step down the ladder below
+
+// MediaPipe's pose detector only finds 1-2 people in a whole wide frame, even when
+// asked for more. So the frame is split into overlapping tiles, each with its own
+// tracker, and the results are merged. More tiles find more people but cost more,
+// so slow computers step down this ladder. With tiles the lite model is used:
+// eight full-model trackers would be too slow. ?pose=full forces the full model.
+const LADDER = [
+  { cols: 4, rows: 2, model: 'lite' },
+  { cols: 3, rows: 2, model: 'lite' },
+  { cols: 2, rows: 2, model: 'lite' },
+  { cols: 2, rows: 1, model: 'lite' },
+  { cols: 1, rows: 1, model: 'lite' },
+];
+const TILE_OVERLAP = 0.3; // each tile is this much bigger than its share, so people on a seam are whole in one
 const MAX_LEAD = 0.1;    // seconds we predict ahead to hide tracking lag
 
 // One Euro filter: smooths jitter when still, but follows fast moves with little lag.
@@ -98,17 +111,14 @@ export class Tracker {
       }));
       this.fileset = fileset;
       this.base = base;
-      // The full pose model is more accurate; slow laptops drop back to lite automatically.
-      // ?pose=lite or ?pose=full forces one.
-      const forced = new URLSearchParams(location.search).get('pose');
-      this.poseLocked = forced === 'lite' || forced === 'full';
-      try {
-        this.pose = await this.makePose(forced === 'lite' ? 'lite' : 'full');
-      } catch (e) {
-        console.warn('full pose model failed, using lite', e);
-        this.pose = await this.makePose('lite');
-        this.poseLocked = true;
-      }
+      // Pick the first ladder step that fits the wanted player count (and ?pose=lite|full).
+      const forced = QS.get('pose');
+      const want = MAX_PEOPLE > 6 ? 8 : MAX_PEOPLE > 4 ? 6 : MAX_PEOPLE > 2 ? 4 : MAX_PEOPLE > 1 ? 2 : 1;
+      this.ladder = LADDER.filter((c) => c.cols * c.rows <= want && (!forced || c.model === forced));
+      if (forced === 'full') this.ladder = LADDER.map((c) => ({ ...c, model: 'full' })).filter((c) => c.cols * c.rows <= want);
+      if (!this.ladder.length) this.ladder = [LADDER[LADDER.length - 1]];
+      this.step = -1;
+      await this.nextStep();
       this.ready = true;
       set('ready');
     } catch (err) {
@@ -118,43 +128,97 @@ export class Tracker {
     }
   }
 
-  makePose(kind) {
-    this.poseModel = kind;
-    this.poseMs = 0; this.poseSamples = 0;
+  makePose(kind, numPoses) {
     return createWithFallback((delegate) => PoseLandmarker.createFromOptions(this.fileset, {
       baseOptions: { modelAssetPath: this.base + POSE_MODELS[kind], delegate },
       runningMode: 'VIDEO',
-      numPoses: this.numPoses || MAX_PEOPLE,
+      numPoses,
       minPoseDetectionConfidence: 0.5,
       minPosePresenceConfidence: 0.5,
       minTrackingConfidence: 0.5,
     }));
   }
 
-  // If tracking is too slow here: first swap the full model for lite (in the background),
-  // then track fewer people (8 -> 6 -> 4) so the games stay smooth.
+  // Build the tiles (and their trackers) for the next step down the ladder.
+  async nextStep() {
+    if (this.step >= this.ladder.length - 1) return false;
+    this.switching = true;
+    const cfg = this.ladder[++this.step];
+    const { cols, rows } = cfg;
+    const one = cols * rows === 1;
+    const tw = one ? 1 : Math.min(1, (1 / cols) * (1 + TILE_OVERLAP));
+    const th = one ? 1 : Math.min(1, (1 / rows) * (1 + TILE_OVERLAP * 1.5));
+    const vw = this.video.videoWidth || 1280, vh = this.video.videoHeight || 720;
+    const tiles = [];
+    try {
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+        const x = Math.max(0, Math.min(1 - tw, (c + 0.5) / cols - tw / 2));
+        const y = Math.max(0, Math.min(1 - th, (r + 0.5) / rows - th / 2));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(tw * vw); canvas.height = Math.round(th * vh);
+        tiles.push({
+          x, y, w: tw, h: th, canvas, ctx: canvas.getContext('2d'),
+          lm: await this.makePose(cfg.model, one ? MAX_PEOPLE : 2),
+        });
+      }
+    } catch (e) {
+      console.warn('pose tracker setup failed', e);
+      for (const t of tiles) try { t.lm.close(); } catch (_) { /* ignore */ }
+      this.switching = false;
+      return this.nextStep();
+    }
+    const old = this.tiles || [];
+    this.tiles = tiles;
+    for (const t of old) try { t.lm.close(); } catch (_) { /* ignore */ }
+    this.poseModel = cfg.model;
+    this.grid = one ? '1' : `${cols}x${rows}`;
+    this.numPoses = Math.min(MAX_PEOPLE, one ? MAX_PEOPLE : cols * rows);
+    this.poseMs = 0; this.poseSamples = 0;
+    this.switching = false;
+    return true;
+  }
+
+  // Run every tile's tracker on this frame and merge them into one list (camera coords).
+  detectPoses(v, now) {
+    const vw = v.videoWidth, vh = v.videoHeight;
+    const found = [];
+    for (const t of this.tiles) {
+      let src = v;
+      if (t.w < 1 || t.h < 1) {
+        t.ctx.drawImage(v, t.x * vw, t.y * vh, t.w * vw, t.h * vh, 0, 0, t.canvas.width, t.canvas.height);
+        src = t.canvas;
+      }
+      const res = t.lm.detectForVideo(src, now);
+      for (const lms of res.landmarks || []) {
+        const pts = lms.map((l) => ({ x: t.x + l.x * t.w, y: t.y + l.y * t.h, visibility: l.visibility }));
+        // How well inside its tile this person is (0 = on the edge): duplicates keep the most central copy.
+        const cx = (lms[11].x + lms[12].x) / 2, cy = (lms[11].y + lms[12].y + lms[23].y + lms[24].y) / 4;
+        found.push({ pts, central: Math.min(cx, 1 - cx, cy, 1 - cy) });
+      }
+    }
+    if (this.tiles.length === 1) return found.map((f) => f.pts);
+    // The same person seen by two overlapping tiles: keep one.
+    found.sort((a, b) => b.central - a.central);
+    const keep = [];
+    for (const f of found) {
+      const P = f.pts;
+      const sw = Math.max(0.02, Math.hypot(P[11].x - P[12].x, P[11].y - P[12].y));
+      const dup = keep.some((k) => {
+        const K = k.pts;
+        const d = Math.hypot(P[0].x - K[0].x, P[0].y - K[0].y) + Math.hypot(P[11].x - K[11].x, P[11].y - K[11].y) + Math.hypot(P[12].x - K[12].x, P[12].y - K[12].y);
+        return d / 3 < sw * 0.6;
+      });
+      if (!dup) keep.push(f);
+    }
+    return keep.slice(0, MAX_PEOPLE).map((f) => f.pts);
+  }
+
+  // If tracking is too slow on this computer, step down the ladder (in the background).
   checkPoseSpeed(ms) {
     this.poseSamples++;
     this.poseMs = this.poseSamples < 5 ? ms : this.poseMs * 0.9 + ms * 0.1;
-    if (this.switching || this.poseSamples < 15) return;
-    if (this.poseModel !== 'full' || this.poseLocked) {
-      if (this.poseMs > SLOW_LITE_MS && this.numPoses > MIN_PEOPLE) {
-        this.numPoses = Math.max(MIN_PEOPLE, this.numPoses - 2);
-        this.poseSamples = 0;
-        this.pose.setOptions({ numPoses: this.numPoses }).catch((e) => console.warn('setOptions failed', e));
-      }
-      return;
-    }
-    if (this.poseMs > SLOW_POSE_MS) {
-      this.switching = true;
-      const old = this.pose;
-      this.makePose('lite').then((p) => {
-        this.pose = p;
-        this.poseLocked = true;
-        this.switching = false;
-        try { old.close(); } catch (e) { /* ignore */ }
-      }).catch((e) => { console.warn('lite pose model failed', e); this.switching = false; this.poseLocked = true; });
-    }
+    if (this.switching || this.poseSamples < 20 || this.poseMs <= SLOW_POSE_MS) return;
+    this.nextStep();
   }
 
   // Run the models if the camera has a new frame. Call once per animation frame.
@@ -187,9 +251,9 @@ export class Tracker {
     // Pose.
     try {
       const p0 = performance.now();
-      const res = this.pose.detectForVideo(v, now);
+      const list = this.detectPoses(v, now);
       this.checkPoseSpeed(performance.now() - p0);
-      this.ingestPoses(res.landmarks || [], dt, now);
+      this.ingestPoses(list, dt, now);
     } catch (e) { console.warn('pose failed', e); }
     const t1 = performance.now();
     this.trackCost = this.trackCost * 0.8 + (t1 - t0) * 0.2;
@@ -302,6 +366,7 @@ export class Tracker {
 }
 
 async function createWithFallback(make) {
+  if (QS.get('cpu') !== null) return make('CPU'); // for testing on machines without a GPU
   try {
     return await make('GPU');
   } catch (e) {

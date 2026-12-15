@@ -31,6 +31,7 @@ const LADDER = [
   { cols: 2, rows: 1, model: 'lite' },
   { cols: 1, rows: 1, model: 'lite' },
 ];
+const KEEP_LOST = 4000;   // ms a person who drops out is remembered, so they get their id back
 const TILE_OVERLAP = 0.3; // each tile is this much bigger than its share, so people on a seam are whole in one
 const MAX_LEAD = 0.1;    // seconds we predict ahead to hide tracking lag
 
@@ -191,6 +192,10 @@ export class Tracker {
       const res = t.lm.detectForVideo(src, now);
       for (const lms of res.landmarks || []) {
         const pts = lms.map((l) => ({ x: t.x + l.x * t.w, y: t.y + l.y * t.h, visibility: l.visibility }));
+        // Drop tiny or doubtful skeletons (a sliver of someone at a tile edge, a poster).
+        const sw = Math.hypot(pts[11].x - pts[12].x, (pts[11].y - pts[12].y) * vh / vw);
+        const sure = (pts[0].visibility + pts[11].visibility + pts[12].visibility) / 3;
+        if (sw < 0.008 || sure < 0.35) continue;
         // How well inside its tile this person is (0 = on the edge): duplicates keep the most central copy.
         const cx = (lms[11].x + lms[12].x) / 2, cy = (lms[11].y + lms[12].y + lms[23].y + lms[24].y) / 4;
         found.push({ pts, central: Math.min(cx, 1 - cx, cy, 1 - cy) });
@@ -241,6 +246,7 @@ export class Tracker {
     c.scale(-1, 1);
     c.drawImage(v, 0, 0, cw, ch);
     c.restore();
+    try { this.framePx = c.getImageData(0, 0, cw, ch).data; } catch (e) { this.framePx = null; }
     try {
       this.segmenter.segmentForVideo(this.segCanvas, now, (res) => {
         const m = res.confidenceMasks && res.confidenceMasks[0];
@@ -280,45 +286,79 @@ export class Tracker {
     }
   }
 
+  // Average colour of a person's top half (from the small mirrored frame), for telling people apart.
+  torsoColour(lms) {
+    const px = this.framePx;
+    if (!px) return null;
+    const cw = this.segCanvas.width, ch = this.segCanvas.height;
+    const ls = lms[11], rs = lms[12];
+    const lh = lms[23].visibility > 0.3 ? lms[23] : { x: ls.x, y: ls.y + 0.25 };
+    const rh = lms[24].visibility > 0.3 ? lms[24] : { x: rs.x, y: rs.y + 0.25 };
+    let r = 0, g = 0, b = 0, n = 0;
+    for (const a of [0.3, 0.5, 0.7]) for (const d of [0.25, 0.45, 0.65]) {
+      // a: across the body, d: down from shoulders toward hips
+      const x = (1 - ((ls.x * (1 - a) + rs.x * a) * (1 - d) + (lh.x * (1 - a) + rh.x * a) * d)) * cw;
+      const y = ((ls.y * (1 - a) + rs.y * a) * (1 - d) + (lh.y * (1 - a) + rh.y * a) * d) * ch;
+      const X = x | 0, Y = y | 0;
+      if (X < 0 || Y < 0 || X >= cw || Y >= ch) continue;
+      const k = (Y * cw + X) * 4;
+      r += px[k]; g += px[k + 1]; b += px[k + 2]; n++;
+    }
+    return n >= 4 ? [r / n, g / n, b / n] : null;
+  }
+
   ingestPoses(list, dt, now) {
-    const prev = this.persons;
+    // Forget people who have been gone a while.
+    const prev = this.persons.filter((p) => now - p.lastSeen < KEEP_LOST);
     const next = [];
-    // Match each new skeleton to a previous person so ids, colours and velocities stay
-    // steady. Closest pairs (by nose + shoulders) are matched first, so people standing
-    // close together in a big group don't swap.
-    const centre = (u0, v0, u1, v1, u2, v2) => [(u0 + u1 + u2) / 3, (v0 + v1 + v2) / 3];
+    // Match each new skeleton to a known person so ids, colours and scores stay steady.
+    // Cost = distance from where they were heading (scaled by body size) + clothing colour.
+    // Cheapest pairs are matched first. People who dropped out for a moment can be picked
+    // up further away if their colour matches.
+    const centre = (P, mirror) => {
+      const X = (q) => (mirror ? 1 - q.x : q.x);
+      return [(X(P[0]) + X(P[11]) + X(P[12])) / 3, (P[0].y + P[11].y + P[12].y) / 3];
+    };
+    const cols = list.map((lms) => this.torsoColour(lms));
     const pairs = [];
     list.forEach((lms, li) => {
-      const [cx, cy] = centre(1 - lms[0].x, lms[0].y, 1 - lms[11].x, lms[11].y, 1 - lms[12].x, lms[12].y);
+      const [cx, cy] = centre(lms, true);
       const sw = Math.hypot(lms[11].x - lms[12].x, lms[11].y - lms[12].y);
-      const maxD = Math.min(0.15, Math.max(0.05, sw * 1.5));
+      const base = Math.min(0.15, Math.max(0.05, sw * 1.5));
       for (const p of prev) {
-        const P = p.pts;
-        const [px, py] = centre(P[0].x, P[0].y, P[11].x, P[11].y, P[12].x, P[12].y);
-        const d = Math.hypot(px - cx, py - cy);
-        if (d < maxD) pairs.push({ li, p, d });
+        const P = p.pts, gone = (now - p.lastSeen) / 1000;
+        const [px, py] = centre(P, false);
+        const lead = Math.min(gone, 0.3);
+        const vx = (P[11].vx + P[12].vx) / 2, vy = (P[11].vy + P[12].vy) / 2;
+        const d = Math.hypot(px + vx * lead - cx, py + vy * lead - cy);
+        const maxD = Math.min(0.3, base * (1 + gone * 2.5));
+        if (d >= maxD) continue;
+        const cd = cols[li] && p.col ? Math.hypot(cols[li][0] - p.col[0], cols[li][1] - p.col[1], cols[li][2] - p.col[2]) / 441 : 0.1;
+        // Further than usual: only if the clothes match.
+        if (d > base && cd > 0.15) continue;
+        pairs.push({ li, p, cost: d / base + cd * 3 });
       }
     });
-    pairs.sort((a, b) => a.d - b.d);
+    pairs.sort((a, b) => a.cost - b.cost);
     const matchOf = new Map();
     for (const pr of pairs) {
       if (matchOf.has(pr.li) || pr.p.taken) continue;
       pr.p.taken = true;
       matchOf.set(pr.li, pr.p);
     }
-    for (const p of prev) delete p.taken;
     for (let li = 0; li < list.length; li++) {
       const lms = list[li];
       const best = matchOf.get(li) || null;
       const person = best || {
         id: this.nextPersonId++,
         pts: lms.map(() => ({ x: 0, y: 0, vx: 0, vy: 0, vis: 0, fx: new OneEuro(), fy: new OneEuro() })),
-        handHist: [], lastClap: 0,
+        handHist: [], lastClap: 0, col: null,
       };
+      const fresh = best && now - person.lastSeen < 250;
       for (let i = 0; i < lms.length; i++) {
         const l = lms[i], pt = person.pts[i];
         const x = 1 - l.x, y = l.y;
-        if (best && now - person.lastSeen < 400) {
+        if (fresh) {
           const fx = pt.fx.filter(x, dt), fy = pt.fy.filter(y, dt);
           // Velocity from the filter's own derivative estimate, lightly smoothed.
           pt.vx = pt.vx * 0.3 + pt.fx.dx * 0.7;
@@ -330,9 +370,17 @@ export class Tracker {
         }
         pt.vis = l.visibility ?? 1;
       }
+      if (cols[li]) person.col = person.col ? person.col.map((c, k) => c * 0.9 + cols[li][k] * 0.1) : cols[li];
       person.lastSeen = now;
       this.detectClap(person, now);
       next.push(person);
+    }
+    // People not seen this frame stay for a moment (frozen, slowing down) so a one-frame
+    // dropout doesn't turn them into a new player.
+    for (const p of prev) {
+      if (p.taken) { delete p.taken; continue; }
+      for (const pt of p.pts) { pt.vx *= 0.5; pt.vy *= 0.5; }
+      next.push(p);
     }
     this.persons = next;
   }

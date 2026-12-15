@@ -115,6 +115,10 @@ class App {
       else if (k === 'm') { this.sfx.muted = !this.sfx.muted; this.say(this.sfx.muted ? 'Sound off' : 'Sound on'); }
       else if (k === 'v') { this.view = { video: 'silhouette', silhouette: 'dark', dark: 'video' }[this.view]; this.say('View: ' + this.view); }
       else if (k === 'd') this.debug = !this.debug;
+      else if (k === 'g' && this.tracker.ready) {
+        this.say(!this.tracker.group ? 'Big group mode: finding up to 8 people…' : 'Normal mode');
+        this.tracker.setGroupMode(!this.tracker.group);
+      }
       else if (k === 'f') toggleFullscreen();
       else if (k === 'n' && this.mode) this.nextMode();
     });
@@ -371,7 +375,7 @@ class App {
     ctx.fillStyle = '#fff';
     ctx.textAlign = 'left';
     const t = this.tracker;
-    ctx.fillText(`fps ${this.fps.toFixed(0)}  tracking ${t.trackFps.toFixed(0)}  model ${t.poseModel || "-"} tiles ${t.grid || "-"} ${(t.poseMs || 0).toFixed(0)}ms  people ${this.body.peopleCount}/${t.numPoses}  ${t.status}`, 10, H - 14);
+    ctx.fillText(`fps ${this.fps.toFixed(0)}  tracking ${t.trackFps.toFixed(0)}  model ${t.poseModel || "-"} ${t.group ? "group " : ""}tiles ${t.grid || "-"} ${t.constructor.delegate || ""} ${(t.poseMs || 0).toFixed(0)}ms  people ${this.body.peopleCount}/${t.numPoses}  ${t.status}`, 10, H - 14);
     ctx.restore();
   }
 }

@@ -24,6 +24,12 @@ const SLOW_POSE_MS = 40; // pose tracking slower than this per frame: step down 
 // tracker, and the results are merged. More tiles find more people but cost more,
 // so slow computers step down this ladder. With tiles the lite model is used:
 // eight full-model trackers would be too slow. ?pose=full forces the full model.
+// Normal play: one view of the whole frame (fast, best for 1-4 people).
+const NORMAL_LADDER = [
+  { cols: 1, rows: 1, model: 'full' },
+  { cols: 1, rows: 1, model: 'lite' },
+];
+// Big group mode (G key, or ?group): tiles, to find up to 8 people. Costs much more.
 const LADDER = [
   { cols: 4, rows: 2, model: 'lite' },
   { cols: 3, rows: 2, model: 'lite' },
@@ -112,14 +118,7 @@ export class Tracker {
       }));
       this.fileset = fileset;
       this.base = base;
-      // Pick the first ladder step that fits the wanted player count (and ?pose=lite|full).
-      const forced = QS.get('pose');
-      const want = MAX_PEOPLE > 6 ? 8 : MAX_PEOPLE > 4 ? 6 : MAX_PEOPLE > 2 ? 4 : MAX_PEOPLE > 1 ? 2 : 1;
-      this.ladder = LADDER.filter((c) => c.cols * c.rows <= want && (!forced || c.model === forced));
-      if (forced === 'full') this.ladder = LADDER.map((c) => ({ ...c, model: 'full' })).filter((c) => c.cols * c.rows <= want);
-      if (!this.ladder.length) this.ladder = [LADDER[LADDER.length - 1]];
-      this.step = -1;
-      await this.nextStep();
+      await this.setGroupMode(QS.has('group'));
       this.ready = true;
       set('ready');
     } catch (err) {
@@ -140,11 +139,30 @@ export class Tracker {
     }));
   }
 
+  // Switch between normal play (one fast view) and big group mode (tiles, up to 8 people).
+  async setGroupMode(on) {
+    if (this.switching) return this.group;
+    this.group = on;
+    const forced = QS.get('pose');
+    if (!on) {
+      this.ladder = NORMAL_LADDER.filter((c) => !forced || c.model === forced);
+    } else {
+      const want = MAX_PEOPLE > 6 ? 8 : MAX_PEOPLE > 4 ? 6 : MAX_PEOPLE > 2 ? 4 : MAX_PEOPLE > 1 ? 2 : 1;
+      this.ladder = LADDER.filter((c) => c.cols * c.rows <= want)
+        .map((c) => (forced ? { ...c, model: forced } : c));
+    }
+    if (!this.ladder.length) this.ladder = [NORMAL_LADDER[NORMAL_LADDER.length - 1]];
+    this.step = -1;
+    await this.nextStep();
+    return on;
+  }
+
   // Build the tiles (and their trackers) for the next step down the ladder.
-  async nextStep() {
+  async nextStep(skip = 1) {
     if (this.step >= this.ladder.length - 1) return false;
     this.switching = true;
-    const cfg = this.ladder[++this.step];
+    this.step = Math.min(this.ladder.length - 1, this.step + skip);
+    const cfg = this.ladder[this.step];
     const { cols, rows } = cfg;
     const one = cols * rows === 1;
     const tw = one ? 1 : Math.min(1, (1 / cols) * (1 + TILE_OVERLAP));
@@ -166,7 +184,7 @@ export class Tracker {
       console.warn('pose tracker setup failed', e);
       for (const t of tiles) try { t.lm.close(); } catch (_) { /* ignore */ }
       this.switching = false;
-      return this.nextStep();
+      return this.step < this.ladder.length - 1 ? this.nextStep() : false;
     }
     const old = this.tiles || [];
     this.tiles = tiles;
@@ -221,9 +239,19 @@ export class Tracker {
   // If tracking is too slow on this computer, step down the ladder (in the background).
   checkPoseSpeed(ms) {
     this.poseSamples++;
-    this.poseMs = this.poseSamples < 5 ? ms : this.poseMs * 0.9 + ms * 0.1;
-    if (this.switching || this.poseSamples < 20 || this.poseMs <= SLOW_POSE_MS) return;
-    this.nextStep();
+    // Skip the first frames (models warming up), then react within about half a second.
+    if (this.poseSamples <= 3) return;
+    this.poseMs = this.poseSamples === 4 ? ms : this.poseMs * 0.8 + ms * 0.2;
+    if (this.switching || this.poseSamples < 10 || this.poseMs <= SLOW_POSE_MS) return;
+    // Much too slow: jump straight to a step with few enough tiles.
+    const tiles = this.tiles.length, target = tiles * SLOW_POSE_MS / this.poseMs;
+    let skip = 1;
+    while (this.step + skip < this.ladder.length - 1) {
+      const c = this.ladder[this.step + skip];
+      if (c.cols * c.rows <= Math.max(1, target)) break;
+      skip++;
+    }
+    this.nextStep(skip);
   }
 
   // Run the models if the camera has a new frame. Call once per animation frame.
@@ -231,8 +259,8 @@ export class Tracker {
     if (!this.ready) return;
     const v = this.video;
     if (v.readyState < 2 || v.currentTime === this.lastVideoTime) return;
-    // On slow computers keep the animation smooth: spend at most about half the time tracking.
-    if (now - this.lastTrackEnd < this.trackCost) return;
+    // Track as often as possible, but leave a little time between runs so drawing stays smooth.
+    if (now - this.lastTrackEnd < this.trackCost * 0.4) return;
     this.lastVideoTime = v.currentTime;
     const t0 = performance.now();
     const dt = this.lastTrackTime ? Math.min(0.2, (now - this.lastTrackTime) / 1000) : 1 / 30;
@@ -414,11 +442,14 @@ export class Tracker {
 }
 
 async function createWithFallback(make) {
-  if (QS.get('cpu') !== null) return make('CPU'); // for testing on machines without a GPU
+  if (QS.get('cpu') !== null) { Tracker.delegate = 'cpu'; return make('CPU'); } // for testing without a GPU
   try {
-    return await make('GPU');
+    const r = await make('GPU');
+    Tracker.delegate = Tracker.delegate === 'cpu' ? 'mixed' : 'gpu';
+    return r;
   } catch (e) {
     console.warn('GPU delegate failed, using CPU', e);
+    Tracker.delegate = 'cpu';
     return await make('CPU');
   }
 }

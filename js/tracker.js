@@ -3,7 +3,7 @@
 // Two MediaPipe models run on every new camera frame:
 //  - Selfie segmenter: a person/not-person mask for everyone in view. This is the
 //    "body as collider": particles and balloons bounce off it.
-//  - Pose landmarker: skeleton points for up to 4 people. Used for hands (menu
+//  - Pose landmarker: skeleton points for up to 8 people. Used for hands (menu
 //    hovering, swats), body velocity (hit strength) and clap detection.
 //
 // Everything is stored in *mirrored* space, so it lines up with the mirrored
@@ -16,6 +16,9 @@ const KEY_POINTS = [0, 11, 12, 13, 14, 15, 16, 19, 20, 23, 24, 25, 26, 27, 28]; 
 const LIMB_POINTS = new Set([13, 14, 15, 16, 19, 20, 25, 26, 27, 28]); // parts that swing and hit things
 const POSE_MODELS = { full: 'models/pose_landmarker_full.task', lite: 'models/pose_landmarker_lite.task' };
 const SLOW_POSE_MS = 38; // if the full model takes longer than this per frame, switch to lite
+const MAX_PEOPLE = Math.max(1, Math.min(10, +new URLSearchParams(location.search).get('people') || 8));
+const MIN_PEOPLE = 4;    // never drop below this when cutting the player count to keep speed up
+const SLOW_LITE_MS = 45; // lite model still this slow: track fewer people
 const MAX_LEAD = 0.1;    // seconds we predict ahead to hide tracking lag
 
 // One Euro filter: smooths jitter when still, but follows fast moves with little lag.
@@ -60,6 +63,7 @@ export class Tracker {
     this.lastTrackTime = 0;
     this.trackFps = 0;
     this.nextPersonId = 1;
+    this.numPoses = MAX_PEOPLE;
     this.trackCost = 0;
     this.lastTrackEnd = 0;
   }
@@ -120,18 +124,27 @@ export class Tracker {
     return createWithFallback((delegate) => PoseLandmarker.createFromOptions(this.fileset, {
       baseOptions: { modelAssetPath: this.base + POSE_MODELS[kind], delegate },
       runningMode: 'VIDEO',
-      numPoses: 4,
+      numPoses: this.numPoses || MAX_PEOPLE,
       minPoseDetectionConfidence: 0.5,
       minPosePresenceConfidence: 0.5,
       minTrackingConfidence: 0.5,
     }));
   }
 
-  // Swap to the lite model in the background if the full one is too slow here.
+  // If tracking is too slow here: first swap the full model for lite (in the background),
+  // then track fewer people (8 -> 6 -> 4) so the games stay smooth.
   checkPoseSpeed(ms) {
     this.poseSamples++;
     this.poseMs = this.poseSamples < 5 ? ms : this.poseMs * 0.9 + ms * 0.1;
-    if (this.poseLocked || this.switching || this.poseModel !== 'full' || this.poseSamples < 15) return;
+    if (this.switching || this.poseSamples < 15) return;
+    if (this.poseModel !== 'full' || this.poseLocked) {
+      if (this.poseMs > SLOW_LITE_MS && this.numPoses > MIN_PEOPLE) {
+        this.numPoses = Math.max(MIN_PEOPLE, this.numPoses - 2);
+        this.poseSamples = 0;
+        this.pose.setOptions({ numPoses: this.numPoses }).catch((e) => console.warn('setOptions failed', e));
+      }
+      return;
+    }
     if (this.poseMs > SLOW_POSE_MS) {
       this.switching = true;
       const old = this.pose;
@@ -206,23 +219,38 @@ export class Tracker {
   ingestPoses(list, dt, now) {
     const prev = this.persons;
     const next = [];
-    for (const lms of list) {
-      // Mirror x so it matches what people see.
-      const nose = lms[0];
-      const nx = 1 - nose.x, ny = nose.y;
-      // Match with the closest previous person (by nose) to keep velocities steady.
-      let best = null, bestD = 0.15;
+    // Match each new skeleton to a previous person so ids, colours and velocities stay
+    // steady. Closest pairs (by nose + shoulders) are matched first, so people standing
+    // close together in a big group don't swap.
+    const centre = (u0, v0, u1, v1, u2, v2) => [(u0 + u1 + u2) / 3, (v0 + v1 + v2) / 3];
+    const pairs = [];
+    list.forEach((lms, li) => {
+      const [cx, cy] = centre(1 - lms[0].x, lms[0].y, 1 - lms[11].x, lms[11].y, 1 - lms[12].x, lms[12].y);
+      const sw = Math.hypot(lms[11].x - lms[12].x, lms[11].y - lms[12].y);
+      const maxD = Math.min(0.15, Math.max(0.05, sw * 1.5));
       for (const p of prev) {
-        if (p.taken) continue;
-        const d = Math.hypot(p.pts[0].x - nx, p.pts[0].y - ny);
-        if (d < bestD) { bestD = d; best = p; }
+        const P = p.pts;
+        const [px, py] = centre(P[0].x, P[0].y, P[11].x, P[11].y, P[12].x, P[12].y);
+        const d = Math.hypot(px - cx, py - cy);
+        if (d < maxD) pairs.push({ li, p, d });
       }
+    });
+    pairs.sort((a, b) => a.d - b.d);
+    const matchOf = new Map();
+    for (const pr of pairs) {
+      if (matchOf.has(pr.li) || pr.p.taken) continue;
+      pr.p.taken = true;
+      matchOf.set(pr.li, pr.p);
+    }
+    for (const p of prev) delete p.taken;
+    for (let li = 0; li < list.length; li++) {
+      const lms = list[li];
+      const best = matchOf.get(li) || null;
       const person = best || {
         id: this.nextPersonId++,
         pts: lms.map(() => ({ x: 0, y: 0, vx: 0, vy: 0, vis: 0, fx: new OneEuro(), fy: new OneEuro() })),
         handHist: [], lastClap: 0,
       };
-      if (best) best.taken = true;
       for (let i = 0; i < lms.length; i++) {
         const l = lms[i], pt = person.pts[i];
         const x = 1 - l.x, y = l.y;
@@ -242,7 +270,6 @@ export class Tracker {
       this.detectClap(person, now);
       next.push(person);
     }
-    for (const p of next) delete p.taken;
     this.persons = next;
   }
 

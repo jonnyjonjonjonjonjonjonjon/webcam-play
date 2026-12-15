@@ -5,5 +5,6 @@
 without depending on a CDN.
 
 Models in `/models` are Google's published MediaPipe models (Apache 2.0):
-- `pose_landmarker_lite.task`: body skeleton for up to 4 people
+- `pose_landmarker_full.task`: body skeleton for up to 4 people (more accurate; used by default)
+- `pose_landmarker_lite.task`: faster skeleton, used automatically on slow computers
 - `selfie_segmenter.tflite`: person outline (the body collider)

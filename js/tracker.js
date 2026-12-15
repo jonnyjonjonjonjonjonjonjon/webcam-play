@@ -13,6 +13,28 @@ import { FilesetResolver, ImageSegmenter, PoseLandmarker } from '../vendor/media
 
 const GRID_W = 160; // collision grid resolution (height follows camera aspect)
 const KEY_POINTS = [0, 11, 12, 13, 14, 15, 16, 19, 20, 23, 24, 25, 26, 27, 28]; // nose, shoulders, elbows, wrists, hands, hips, knees, ankles
+const LIMB_POINTS = new Set([13, 14, 15, 16, 19, 20, 25, 26, 27, 28]); // parts that swing and hit things
+const POSE_MODELS = { full: 'models/pose_landmarker_full.task', lite: 'models/pose_landmarker_lite.task' };
+const SLOW_POSE_MS = 38; // if the full model takes longer than this per frame, switch to lite
+const MAX_LEAD = 0.1;    // seconds we predict ahead to hide tracking lag
+
+// One Euro filter: smooths jitter when still, but follows fast moves with little lag.
+// (Casiez et al. 2012.) Works on normalised camera coordinates.
+class OneEuro {
+  constructor(minCutoff = 1.4, beta = 4, dCutoff = 1.2) {
+    this.minCutoff = minCutoff; this.beta = beta; this.dCutoff = dCutoff;
+    this.x = null; this.dx = 0;
+  }
+  static alpha(cutoff, dt) { const r = 2 * Math.PI * cutoff * dt; return r / (r + 1); }
+  filter(x, dt) {
+    if (this.x === null) { this.x = x; this.dx = 0; return x; }
+    const rawDx = (x - this.x) / dt;
+    this.dx += (rawDx - this.dx) * OneEuro.alpha(this.dCutoff, dt);
+    const cutoff = this.minCutoff + this.beta * Math.abs(this.dx);
+    this.x += (x - this.x) * OneEuro.alpha(cutoff, dt);
+    return this.x;
+  }
+}
 
 export class Tracker {
   constructor() {
@@ -70,20 +92,55 @@ export class Tracker {
         outputConfidenceMasks: true,
         outputCategoryMask: false,
       }));
-      this.pose = await createWithFallback((delegate) => PoseLandmarker.createFromOptions(fileset, {
-        baseOptions: { modelAssetPath: base + 'models/pose_landmarker_lite.task', delegate },
-        runningMode: 'VIDEO',
-        numPoses: 4,
-        minPoseDetectionConfidence: 0.5,
-        minPosePresenceConfidence: 0.5,
-        minTrackingConfidence: 0.5,
-      }));
+      this.fileset = fileset;
+      this.base = base;
+      // The full pose model is more accurate; slow laptops drop back to lite automatically.
+      // ?pose=lite or ?pose=full forces one.
+      const forced = new URLSearchParams(location.search).get('pose');
+      this.poseLocked = forced === 'lite' || forced === 'full';
+      try {
+        this.pose = await this.makePose(forced === 'lite' ? 'lite' : 'full');
+      } catch (e) {
+        console.warn('full pose model failed, using lite', e);
+        this.pose = await this.makePose('lite');
+        this.poseLocked = true;
+      }
       this.ready = true;
       set('ready');
     } catch (err) {
       console.error(err);
       this.error = err;
       set(err && err.name === 'NotAllowedError' ? 'Camera was blocked' : 'Camera not available');
+    }
+  }
+
+  makePose(kind) {
+    this.poseModel = kind;
+    this.poseMs = 0; this.poseSamples = 0;
+    return createWithFallback((delegate) => PoseLandmarker.createFromOptions(this.fileset, {
+      baseOptions: { modelAssetPath: this.base + POSE_MODELS[kind], delegate },
+      runningMode: 'VIDEO',
+      numPoses: 4,
+      minPoseDetectionConfidence: 0.5,
+      minPosePresenceConfidence: 0.5,
+      minTrackingConfidence: 0.5,
+    }));
+  }
+
+  // Swap to the lite model in the background if the full one is too slow here.
+  checkPoseSpeed(ms) {
+    this.poseSamples++;
+    this.poseMs = this.poseSamples < 5 ? ms : this.poseMs * 0.9 + ms * 0.1;
+    if (this.poseLocked || this.switching || this.poseModel !== 'full' || this.poseSamples < 15) return;
+    if (this.poseMs > SLOW_POSE_MS) {
+      this.switching = true;
+      const old = this.pose;
+      this.makePose('lite').then((p) => {
+        this.pose = p;
+        this.poseLocked = true;
+        this.switching = false;
+        try { old.close(); } catch (e) { /* ignore */ }
+      }).catch((e) => { console.warn('lite pose model failed', e); this.switching = false; this.poseLocked = true; });
     }
   }
 
@@ -116,7 +173,9 @@ export class Tracker {
 
     // Pose.
     try {
+      const p0 = performance.now();
       const res = this.pose.detectForVideo(v, now);
+      this.checkPoseSpeed(performance.now() - p0);
       this.ingestPoses(res.landmarks || [], dt, now);
     } catch (e) { console.warn('pose failed', e); }
     const t1 = performance.now();
@@ -158,19 +217,24 @@ export class Tracker {
         const d = Math.hypot(p.pts[0].x - nx, p.pts[0].y - ny);
         if (d < bestD) { bestD = d; best = p; }
       }
-      const person = best || { id: this.nextPersonId++, pts: lms.map(() => ({ x: 0, y: 0, vx: 0, vy: 0, vis: 0 })), handHist: [], lastClap: 0 };
+      const person = best || {
+        id: this.nextPersonId++,
+        pts: lms.map(() => ({ x: 0, y: 0, vx: 0, vy: 0, vis: 0, fx: new OneEuro(), fy: new OneEuro() })),
+        handHist: [], lastClap: 0,
+      };
       if (best) best.taken = true;
       for (let i = 0; i < lms.length; i++) {
         const l = lms[i], pt = person.pts[i];
         const x = 1 - l.x, y = l.y;
-        if (best) {
-          const vx = (x - pt.x) / dt, vy = (y - pt.y) / dt;
-          pt.vx = pt.vx * 0.4 + vx * 0.6;
-          pt.vy = pt.vy * 0.4 + vy * 0.6;
-          pt.x = pt.x * 0.25 + x * 0.75;
-          pt.y = pt.y * 0.25 + y * 0.75;
+        if (best && now - person.lastSeen < 400) {
+          const fx = pt.fx.filter(x, dt), fy = pt.fy.filter(y, dt);
+          // Velocity from the filter's own derivative estimate, lightly smoothed.
+          pt.vx = pt.vx * 0.3 + pt.fx.dx * 0.7;
+          pt.vy = pt.vy * 0.3 + pt.fy.dx * 0.7;
+          pt.x = fx; pt.y = fy;
         } else {
-          pt.x = x; pt.y = y; pt.vx = 0; pt.vy = 0;
+          pt.fx = new OneEuro(); pt.fy = new OneEuro();
+          pt.x = pt.fx.filter(x, dt); pt.y = pt.fy.filter(y, dt); pt.vx = 0; pt.vy = 0;
         }
         pt.vis = l.visibility ?? 1;
       }
@@ -258,17 +322,29 @@ export class Body {
     for (const p of t.persons) {
       if (now - p.lastSeen > 700) continue;
       people++;
+      // Tracking runs slower than the screen and the video keeps moving in between,
+      // so push each point forward along its velocity for the time since it was measured.
+      const lead = Math.min(MAX_LEAD, Math.max(0, (now - p.lastSeen) / 1000));
+      const at = (pt) => [pt.x + pt.vx * lead, pt.y + pt.vy * lead];
       for (const i of KEY_POINTS) {
         const pt = p.pts[i];
         if (pt.vis < 0.3) continue;
-        const [x, y] = this.toScreen(pt.x, pt.y);
-        this.points.push({ x, y, vx: pt.vx * sx, vy: pt.vy * sy });
+        const [x, y] = this.toScreen(...at(pt));
+        this.points.push({ x, y, vx: pt.vx * sx, vy: pt.vy * sy, limb: LIMB_POINTS.has(i) });
       }
-      for (const [w, idx] of [[15, 19], [16, 20]]) {
-        const a = p.pts[w], b = p.pts[idx];
+      for (const [w, pinky, index] of [[15, 17, 19], [16, 18, 20]]) {
+        const a = p.pts[w], b = p.pts[pinky], c = p.pts[index];
         if (a.vis < 0.4) continue;
-        // Hand centre: a little past the wrist toward the fingers.
-        const u = a.x + (b.x - a.x) * 1.2, v = a.y + (b.y - a.y) * 1.2;
+        // Hand centre: middle of the knuckles (pinky + index), which is steadier than either alone.
+        const [ax, ay] = at(a);
+        let u = ax, v = ay;
+        if (b.vis > 0.2 && c.vis > 0.2) {
+          const [bx, by] = at(b), [cx, cy] = at(c);
+          u = (bx + cx) / 2; v = (by + cy) / 2;
+          // Ignore a knuckle estimate that has wandered off from the wrist.
+          const fore = Math.hypot(a.x - p.pts[w - 2].x, a.y - p.pts[w - 2].y) || 0.1;
+          if (Math.hypot(u - ax, v - ay) > fore * 0.8) { u = ax; v = ay; }
+        }
         const [x, y] = this.toScreen(u, v);
         const vx = a.vx * sx, vy = a.vy * sy;
         this.hands.push({ x, y, vx, vy, speed: Math.hypot(vx, vy), id: p.id * 10 + w });
@@ -278,7 +354,7 @@ export class Body {
     const m = this.mouse;
     m.active = m.x >= 0 && now - m.lastMove < 4000;
     if (m.active) {
-      this.points.push({ x: m.x, y: m.y, vx: m.vx, vy: m.vy });
+      this.points.push({ x: m.x, y: m.y, vx: m.vx, vy: m.vy, limb: true });
       this.hands.push({ x: m.x, y: m.y, vx: m.vx, vy: m.vy, speed: Math.hypot(m.vx, m.vy), id: -1, mouse: true });
     }
     m.vx *= 0.8; m.vy *= 0.8;
@@ -325,9 +401,10 @@ export class Body {
   }
 
   // Velocity of the body near a point, from nearby tracked points (px/s).
-  velocityAt(x, y, radius = this.H * 0.18) {
+  velocityAt(x, y, radius = this.H * 0.18, limbsOnly = false) {
     let sx = 0, sy = 0, sw = 0;
     for (const p of this.points) {
+      if (limbsOnly && !p.limb) continue;
       const d = Math.hypot(p.x - x, p.y - y);
       if (d > radius) continue;
       const w = 1 - d / radius;

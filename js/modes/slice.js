@@ -121,11 +121,12 @@ export const slice = {
       // A fast swipe through it slices it.
       let cut = null;
       for (const s of segs) {
-        if (segDist(s, f.x, f.y) < f.r + H * 0.02) { cut = { vx: s.vx, vy: s.vy, speed: s.speed }; break; }
+        if (segDist(s, f.x, f.y) < f.r + H * 0.03) { cut = { vx: s.vx, vy: s.vy, speed: s.speed }; break; }
       }
-      // Backup for when hand tracking blurs: a fast-moving body part right on it.
-      if (!cut && f.y < H - f.r && body.sample(f.x, f.y) > 0.5 && body.motionAt(f.x, f.y) > 0.4) {
-        const [vx, vy] = body.velocityAt(f.x, f.y);
+      // Backup for when hand tracking blurs: a fast-moving arm or leg right on it.
+      // Only arms and legs count, so a still head or body next to a moving arm doesn't slice.
+      if (!cut && f.y < H - f.r && body.sample(f.x, f.y) > 0.5 && body.motionAt(f.x, f.y) > 0.5) {
+        const [vx, vy] = body.velocityAt(f.x, f.y, f.r + H * 0.08, true);
         const sp = Math.hypot(vx, vy);
         if (sp > this.minSpeed() * 0.8) cut = { vx, vy, speed: sp };
       }

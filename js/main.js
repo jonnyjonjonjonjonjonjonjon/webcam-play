@@ -365,11 +365,13 @@ class App {
     ctx.save();
     ctx.fillStyle = '#0f0';
     for (const p of this.body.points) { ctx.fillRect(p.x - 4, p.y - 4, 8, 8); }
+    ctx.fillStyle = '#ff0';
+    for (const h of this.body.hands) { ctx.beginPath(); ctx.arc(h.x, h.y, 10, 0, Math.PI * 2); ctx.fill(); }
     ctx.font = `${H * 0.025}px monospace`;
     ctx.fillStyle = '#fff';
     ctx.textAlign = 'left';
     const t = this.tracker;
-    ctx.fillText(`fps ${this.fps.toFixed(0)}  tracking ${t.trackFps.toFixed(0)}  people ${this.body.peopleCount}  ${t.status}`, 10, H - 14);
+    ctx.fillText(`fps ${this.fps.toFixed(0)}  tracking ${t.trackFps.toFixed(0)}  model ${t.poseModel || '-'} ${(t.poseMs || 0).toFixed(0)}ms  people ${this.body.peopleCount}  ${t.status}`, 10, H - 14);
     ctx.restore();
   }
 }

@@ -29,6 +29,29 @@ balloons, bubbles and light using your whole body.
 | ☄️ Asteroid swat | Rocks drift in from the sides. Hit them to smash them into smaller bits; the harder you swing, the further the bits fly. Gold ones are worth 5. |
 | 🪅 Piñata | Whack the swinging piñata until it cracks open, then catch the sweets that fall out. |
 | 🪩 Party visuals | Hands-free scenes that move with the music the laptop hears: Neon tunnel, Fireworks show, Levels and waveforms, Galaxy swirl. |
+| 🎭 Filters | A menu of 10 camera filters (see below). |
+
+### Filters
+
+Pick 🎭 **Filters** (or press **C**), then hold your hand over a filter. ⏭️ goes to
+the next filter and 🏠 goes back to the filter menu. **Clap** to change each filter's style.
+
+| Filter | What happens |
+| --- | --- |
+| 🐱 Animal faces | Ears, nose and whiskers on everyone (cat, tiger, bunny, dog, bear, fox). Raise both hands up high to ROAR. Clap to swap animals. |
+| 🤪 Funhouse heads | Giant heads, tall and wide heads, bug eyes and googly eyes. Jump (or clap) for a new one. |
+| 💀 Skeleton & robot | X-ray skeleton that copies your moves. Clap to become a robot. |
+| 🔥 Elemental bodies | Your body turns to fire, water, lightning or stars, throwing off sparks as you move. Clap to change element. |
+| 🌡️ Heat camera | Thermal-camera look: people glow hot, moving parts run hotter. Clap for rainbow colours. |
+| 💥 Comic book | Bold colours, ink lines and halftone dots. Swing your arms for POW! and BAM! |
+| 🏝️ Magic places | You're cut out and put in space, under the sea, on a desert island, in dino land or snowy mountains. Clap to travel. |
+| 🔮 Kaleidoscope | The picture folded into a spinning pattern; it spins faster when you move. Clap for more mirrors. |
+| 🪞 Mirror twins | Half the picture folded onto the other half. Clap to change the fold. |
+| 🔄 Face swap | Faces swap between people standing side by side. On your own, your face goes upside down. |
+
+Face filters find faces from the body tracker, so they work from a couple of metres back,
+but they look best when people are fairly close to the camera.
+
 
 ### Party visuals
 
@@ -44,7 +67,7 @@ If there's no microphone, it plays a built-in demo beat instead.
 Party keys: **← →** change scene · **S** change style in Levels and waveforms ·
 **C** auto-change on/off · **B** swap between microphone and demo beat.
 
-Keyboard shortcuts: **H** home · **1–9, 0** pick a game · **P** party visuals · **Space** shockwave ·
+Keyboard shortcuts: **H** home · **1–9, 0** pick a game · **P** party visuals · **C** filters · **Space** shockwave ·
 **F** full screen · **M** sound on/off · **V** camera view (video, glowing
 silhouette, or dark) · **D** debug overlay. Clicking the screen also makes a
 shockwave. There's a "play with the mouse" option if there's no camera.

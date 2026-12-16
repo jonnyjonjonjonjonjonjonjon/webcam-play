@@ -13,8 +13,9 @@ import { slice } from './modes/slice.js';
 import { asteroids } from './modes/asteroids.js';
 import { pinata } from './modes/pinata.js';
 import { party } from './modes/party.js';
+import { filters } from './modes/filters.js';
 
-const MODES = [makeStorm('snow'), makeStorm('confetti'), balloons, bubbles, paint, statue, butterflies, slice, asteroids, pinata, party];
+const MODES = [makeStorm('snow'), makeStorm('confetti'), balloons, bubbles, paint, statue, butterflies, slice, asteroids, pinata, party, filters];
 const HOLD_MENU = 1.2;   // seconds a hand must hover to pick a tile
 const HOLD_CORNER = 1.5; // seconds to trigger a corner button
 
@@ -62,22 +63,28 @@ class App {
   layoutTargets() {
     const { W, H } = this;
     this.targets = [];
-    if (!this.mode) {
-      const n = MODES.length;
+    // The home menu, or a mode's own picker (Filters has one), as a grid of tiles.
+    const menu = !this.mode ? MODES : (this.mode.menu ? this.mode.menu() : null);
+    if (menu) {
+      const n = menu.length;
       const cols = W / H > 1.3 ? (n > 9 ? 4 : 3) : (n > 8 ? 3 : 2);
       const rows = Math.ceil(n / cols);
       const areaTop = H * 0.24, areaH = H * 0.62;
       const gap = H * 0.03;
       const th = Math.min((areaH - gap * (rows - 1)) / rows, H * 0.3);
       const tw = Math.min(th * 1.35, (W * 0.9 - gap * (cols - 1)) / cols);
-      MODES.forEach((m, i) => {
+      menu.forEach((m, i) => {
         const r = Math.floor(i / cols), c = i % cols;
         const inRow = Math.min(cols, n - r * cols);
         const rowW = inRow * tw + (inRow - 1) * gap;
         const x = (W - rowW) / 2 + c * (tw + gap);
         const y = areaTop + r * (th + gap);
-        this.targets.push({ id: 'mode:' + m.id, x, y, w: tw, h: th, mode: m, hold: HOLD_MENU });
+        this.targets.push({ id: 'mode:' + m.id, x, y, w: tw, h: th, item: m, mode: this.mode ? null : m, hold: HOLD_MENU });
       });
+      if (this.mode) {
+        const s = Math.max(70, H * 0.13);
+        this.targets.push({ id: 'home', x: 0, y: 0, w: s, h: s, corner: 'home', hold: HOLD_CORNER });
+      }
     } else {
       const s = Math.max(70, H * 0.13);
       this.targets.push({ id: 'home', x: 0, y: 0, w: s, h: s, corner: 'home', hold: HOLD_CORNER });
@@ -111,6 +118,7 @@ class App {
       if (k === 'escape' || k === 'h') this.goHome();
       else if (/^[0-9]$/.test(k) && MODES[(+k + 9) % 10]) this.setMode(MODES[(+k + 9) % 10]); // 1–9, 0 = 10th
       else if (k === 'p') this.setMode(party);
+      else if (k === 'c') { if (this.mode === filters) filters.home(this); else this.setMode(filters); }
       else if (k === ' ') { e.preventDefault(); this.fx.shockwave(this.W / 2, this.H / 2); }
       else if (k === 'm') { this.sfx.muted = !this.sfx.muted; this.say(this.sfx.muted ? 'Sound off' : 'Sound on'); }
       else if (k === 'v') { this.view = { video: 'silhouette', silhouette: 'dark', dark: 'video' }[this.view]; this.say('View: ' + this.view); }
@@ -135,7 +143,8 @@ class App {
     this.sfx.select();
     this.fx.burst(t.x + t.w / 2, t.y + t.h / 2, { count: 30, speed: 500, size: 6 });
     if (t.mode) this.setMode(t.mode);
-    else if (t.corner === 'home') this.goHome();
+    else if (t.item) this.mode.pick(t.item, this);
+    else if (t.corner === 'home') { if (!(this.mode && this.mode.home && this.mode.home(this))) this.goHome(); }
     else if (t.corner === 'next') this.nextMode();
   }
 
@@ -167,6 +176,7 @@ class App {
     const rawDt = Math.max(0.001, (now - this.last) / 1000);
     const dt = Math.min(1 / 30, rawDt);
     this.last = now;
+    this.frameNo = (this.frameNo || 0) + 1;
     this.fps = this.fps * 0.95 + (1 / rawDt) * 0.05;
     this.body.engulfDt = dt;
 
@@ -210,8 +220,8 @@ class App {
     scene.draw(ctx, this);
     this.fx.draw(ctx);
     this.drawHands();
-    if (!this.mode) this.drawHome();
-    else this.drawCorners();
+    if (this.targets.some((t) => t.item)) this.drawHome(this.mode ? this.mode.menuTitle || this.mode.title : 'Webcam Play');
+    if (this.mode) this.drawCorners();
     this.drawToast();
     if (this.debug) this.drawDebug();
   }
@@ -267,7 +277,7 @@ class App {
     }
   }
 
-  drawHome() {
+  drawHome(heading) {
     const { ctx, W, H } = this;
     ctx.save();
     ctx.textAlign = 'center';
@@ -276,11 +286,12 @@ class App {
     ctx.fillStyle = '#fff';
     ctx.shadowColor = 'rgba(255,80,180,0.8)';
     ctx.shadowBlur = H * 0.03;
-    ctx.fillText('Webcam Play', W / 2, H * 0.12);
+    ctx.fillText(heading, W / 2, H * 0.12);
     ctx.shadowBlur = 0;
     for (const t of this.targets) {
+      if (!t.item) continue;
       const p = this.hover.get(t.id) || 0;
-      const m = t.mode;
+      const m = t.item;
       const grow = 1 + p * 0.06;
       const cx = t.x + t.w / 2, cy = t.y + t.h / 2;
       const w = t.w * grow, h = t.h * grow;
@@ -313,7 +324,8 @@ class App {
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
     const t = this.tracker;
     let line;
-    if (t.ready) line = 'Hold your hand over a picture to pick it  •  Clap for a shockwave!';
+    if (this.mode && this.mode.menuHint) line = this.mode.menuHint(this);
+    else if (t.ready) line = 'Hold your hand over a picture to pick it  •  Clap for a shockwave!';
     else if (t.status === 'idle') line = 'Playing with the mouse  •  Click a picture to pick it';
     else if (t.status === 'ready') line = '';
     else line = t.status + (t.error ? '  •  You can still play with the mouse' : '');
@@ -327,6 +339,7 @@ class App {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const t of this.targets) {
+      if (!t.corner) continue;
       const p = this.hover.get(t.id) || 0;
       const cx = t.x + t.w / 2, cy = t.y + t.h / 2, r = t.w * 0.36;
       ctx.globalAlpha = 0.55 + p * 0.45;

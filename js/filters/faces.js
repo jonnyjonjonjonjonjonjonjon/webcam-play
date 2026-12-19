@@ -8,21 +8,28 @@ import { drawVideo, ellipse, say } from './util.js';
 // Animal faces: ears, nose and whiskers on everyone. Both hands up = ROAR.
 
 const ANIMALS = [
-  { name: 'cat', ears: 'pointy', fur: '#ffb347', inner: '#ff8fab', nose: '#ff6b9a', whiskers: true, word: 'MEOW!', emoji: '🐾' },
-  { name: 'tiger', ears: 'round', fur: '#ff8c1a', inner: '#fff1d6', nose: '#4a2a1a', whiskers: true, stripes: true, word: 'ROAR!', emoji: '🔥' },
-  { name: 'bunny', ears: 'long', fur: '#f6f0ff', inner: '#ffb3d1', nose: '#ff7aa8', whiskers: true, teeth: true, word: 'BOING!', emoji: '🥕' },
-  { name: 'dog', ears: 'floppy', fur: '#a0673a', inner: '#7a4a26', nose: '#1d1d1d', tongue: true, word: 'WOOF!', emoji: '🦴' },
-  { name: 'bear', ears: 'round', fur: '#7b4b2a', inner: '#d9a27a', nose: '#2a1a10', word: 'GRRR!', emoji: '🍯' },
-  { name: 'fox', ears: 'pointy', fur: '#ff6a1a', inner: '#fff', nose: '#1d1d1d', whiskers: true, word: 'YIP!', emoji: '🍂' },
+  { name: 'cat', icon: '🐱', ears: 'pointy', fur: '#ffb347', inner: '#ff8fab', nose: '#ff6b9a', whiskers: true, word: 'MEOW!', emoji: '🐾' },
+  { name: 'tiger', icon: '🐯', ears: 'round', fur: '#ff8c1a', inner: '#fff1d6', nose: '#4a2a1a', whiskers: true, stripes: true, word: 'ROAR!', emoji: '🔥' },
+  { name: 'bunny', icon: '🐰', ears: 'long', fur: '#f6f0ff', inner: '#ffb3d1', nose: '#ff7aa8', whiskers: true, teeth: true, word: 'BOING!', emoji: '🥕' },
+  { name: 'dog', icon: '🐶', ears: 'floppy', fur: '#a0673a', inner: '#7a4a26', nose: '#1d1d1d', tongue: true, word: 'WOOF!', emoji: '🦴' },
+  { name: 'bear', icon: '🐻', ears: 'round', fur: '#7b4b2a', inner: '#d9a27a', nose: '#2a1a10', word: 'GRRR!', emoji: '🍯' },
+  { name: 'fox', icon: '🦊', ears: 'pointy', fur: '#ff6a1a', inner: '#fff', nose: '#1d1d1d', whiskers: true, word: 'YIP!', emoji: '🍂' },
 ];
 
 export function makeAnimals() {
   return {
     id: 'animals', title: 'Animal faces', icon: '🐱', color: '#ffb347',
-    hint: 'Raise both hands up high to ROAR! Clap to swap animals.',
+    hint: 'Raise both hands up high to ROAR! Pick an animal at the bottom, or clap to swap.',
     videoDim: 0,
-    init(app) { this.app = app; this.shift = 0; this.roars = new Map(); this.bubbles = []; },
-    onShockwave() { this.shift++; this.app.sfx.select(); },
+    // 'Mix' gives everyone a different animal; the others put everyone in the same one.
+    styles: [{ label: 'Mix', icon: '🎲' }, ...ANIMALS.map((a) => ({ label: a.name[0].toUpperCase() + a.name.slice(1), icon: a.icon }))],
+    init(app) { this.app = app; this.shift = 0; this.only = -1; this.roars = new Map(); this.bubbles = []; },
+    styleIndex() { return this.only + 1; },
+    setStyle(i) { this.only = i - 1; this.app.sfx.select(); },
+    onShockwave() {
+      if (this.only < 0) this.shift++; else this.only = (this.only + 1) % ANIMALS.length;
+      this.app.sfx.select();
+    },
     update(dt, app, ppl) {
       this.ppl = ppl;
       const now = performance.now();
@@ -45,7 +52,7 @@ export function makeAnimals() {
       for (const b of this.bubbles) b.t += dt;
       this.bubbles = this.bubbles.filter((b) => b.t < 1.4);
     },
-    animalFor(p) { return ANIMALS[(p.id + this.shift) % ANIMALS.length]; },
+    animalFor(p) { return ANIMALS[this.only >= 0 ? this.only : (p.id + this.shift) % ANIMALS.length]; },
     draw(ctx, app) {
       for (const p of this.ppl || []) if (p.face) drawAnimal(ctx, p.face, this.animalFor(p), performance.now() / 1000);
       for (const b of this.bubbles) {
@@ -178,20 +185,24 @@ function tri(ctx, w, h) {
 // Jump (or clap) for a new one.
 
 const LOOKS = [
-  { name: 'Giant head', sx: 1.9, sy: 1.9 },
-  { name: 'Googly eyes', googly: true },
-  { name: 'Tall head', sx: 0.8, sy: 1.8 },
-  { name: 'Bug eyes', eyes: 2.4 },
-  { name: 'Wide head', sx: 1.9, sy: 0.85 },
-  { name: 'Giant head + googly eyes', sx: 1.7, sy: 1.7, googly: true },
+  { name: 'Giant head', short: 'Giant', icon: '🤯', sx: 1.9, sy: 1.9 },
+  { name: 'Googly eyes', short: 'Googly', icon: '👀', googly: true },
+  { name: 'Tall head', short: 'Tall', icon: '🥒', sx: 0.8, sy: 1.8 },
+  { name: 'Bug eyes', short: 'Bug eyes', icon: '🐞', eyes: 2.4 },
+  { name: 'Wide head', short: 'Wide', icon: '🍔', sx: 1.9, sy: 0.85 },
+  { name: 'Giant head + googly eyes', short: 'Both', icon: '🤪', sx: 1.7, sy: 1.7, googly: true },
 ];
 
 export function makeFunhouse() {
   return {
     id: 'funhouse', title: 'Funhouse heads', icon: '🤪', color: '#06d6a0',
-    hint: 'Jump for a new silly head! (Or clap.)',
+    hint: 'Jump for a new silly head! Or pick one at the bottom.',
     videoDim: 0,
-    init(app) { this.app = app; this.look = new Map(); this.eyes = new Map(); this.lastJump = new Map(); this.pops = []; },
+    // 'Mix': everyone different, jump to shuffle. The others give everyone the same head.
+    styles: [{ label: 'Mix', icon: '🎲' }, ...LOOKS.map((l) => ({ label: l.short, icon: l.icon }))],
+    init(app) { this.app = app; this.fixed = -1; this.look = new Map(); this.eyes = new Map(); this.lastJump = new Map(); this.pops = []; },
+    styleIndex() { return this.fixed + 1; },
+    setStyle(i) { this.fixed = i - 1; this.app.sfx.select(); },
     shuffle(id) {
       const cur = this.look.get(id) ?? -1;
       let n = (Math.random() * LOOKS.length) | 0;
@@ -200,6 +211,7 @@ export function makeFunhouse() {
       return LOOKS[n];
     },
     onShockwave() {
+      this.fixed = -1;
       for (const p of this.ppl || []) this.shuffle(p.id);
       this.app.sfx.select();
     },
@@ -214,6 +226,7 @@ export function makeFunhouse() {
         const hips = P[23].vis > 0.3 && P[24].vis > 0.3 ? (P[23].vy + P[24].vy) / 2 : vy;
         if (vy < -sh * 3 && hips < -sh * 2 && now - (this.lastJump.get(p.id) || 0) > 900) {
           this.lastJump.set(p.id, now);
+          if (this.fixed >= 0) { for (const q of ppl) this.look.set(q.id, this.fixed); this.fixed = -1; }
           const l = this.shuffle(p.id);
           if (p.face) this.pops.push({ x: p.face.cx, y: p.face.cy - p.face.size, text: l.name, t: 0, s: p.face.size });
           app.sfx.boing(0.7, 0.7);
@@ -240,7 +253,7 @@ export function makeFunhouse() {
       for (const p of this.ppl || []) {
         const f = p.face;
         if (!f) continue;
-        const L = LOOKS[this.look.get(p.id) ?? 0];
+        const L = LOOKS[this.fixed >= 0 ? this.fixed : this.look.get(p.id) ?? 0];
         if (L.sx) drawStretchedHead(ctx, app, f, L.sx, L.sy);
         if (L.eyes) for (const e of [f.le, f.re]) zoomCircle(ctx, app, e.x, e.y, f.size * 0.13, L.eyes);
         if (L.googly) {

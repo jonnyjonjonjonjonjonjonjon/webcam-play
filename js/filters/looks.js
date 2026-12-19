@@ -35,6 +35,9 @@ export function makeHeat() {
     id: 'heat', title: 'Heat camera', icon: '🌡️', color: '#ff006e',
     hint: 'Heat vision! Wave to warm up. Clap to change colours.',
     videoDim: 1,
+    styles: [{ label: 'Classic', icon: '🌡️' }, { label: 'Rainbow', icon: '🌈' }],
+    styleIndex() { return this.pal; },
+    setStyle(i) { this.pal = i; },
     init(app) { this.app = app; this.pal = 0; this.c = document.createElement('canvas'); this.g = this.c.getContext('2d'); },
     onShockwave() { this.pal ^= 1; },
     update() {},
@@ -215,6 +218,9 @@ export function makeKaleido() {
     id: 'kaleido', title: 'Kaleidoscope', icon: '🔮', color: '#9d4edd',
     hint: 'Move about to make patterns! Clap for more mirrors.',
     videoDim: 1,
+    styles: [{ label: '6 sides', icon: '❄️', n: 6 }, { label: '8 sides', icon: '🌸', n: 8 }, { label: '12 sides', icon: '🌼', n: 12 }],
+    styleIndex() { return this.styles.findIndex((s) => s.n === this.n); },
+    setStyle(i) { this.n = this.styles[i].n; },
     init(app) { this.app = app; this.n = 8; this.rot = 0; this.spin = 0.15; },
     onShockwave() { this.n = { 6: 8, 8: 12, 12: 6 }[this.n]; this.app.say(`${this.n} mirrors`); },
     update(dt, app) {
@@ -264,6 +270,9 @@ export function makeMirror() {
     id: 'mirror', title: 'Mirror twins', icon: '🪞', color: '#4cc9f0',
     hint: 'Step into the middle to meet your twin! Clap to change the mirror.',
     videoDim: 0,
+    styles: [{ label: 'Left', icon: '👈' }, { label: 'Right', icon: '👉' }, { label: 'Top', icon: '👆' }, { label: 'Four', icon: '🍀' }],
+    styleIndex() { return this.fold; },
+    setStyle(i) { this.fold = i; },
     init(app) { this.app = app; this.fold = 0; },
     onShockwave() { this.fold = (this.fold + 1) % FOLDS.length; },
     update() {},
@@ -303,18 +312,21 @@ export function makeMirror() {
 // Background swap: you're cut out and put somewhere else. Clap to travel.
 
 const PLACES = [
-  { name: 'Outer space', emoji: '🚀' },
-  { name: 'Under the sea', emoji: '🐠' },
-  { name: 'Desert island', emoji: '🏝️' },
-  { name: 'Dino land', emoji: '🦕' },
-  { name: 'Snowy mountains', emoji: '⛄' },
+  { name: 'Outer space', short: 'Space', emoji: '🚀' },
+  { name: 'Under the sea', short: 'Sea', emoji: '🐠' },
+  { name: 'Desert island', short: 'Island', emoji: '🏝️' },
+  { name: 'Dino land', short: 'Dinos', emoji: '🦕' },
+  { name: 'Snowy mountains', short: 'Snow', emoji: '⛄' },
 ];
 
 export function makeBackdrop() {
   return {
     id: 'backdrop', title: 'Magic places', icon: '🏝️', color: '#2ec4b6',
-    hint: 'You\'re in space! Clap to travel somewhere new.',
+    hint: 'You\'re in space! Clap, or pick a place at the bottom.',
     videoDim: 1,
+    styles: PLACES.map((p) => ({ label: p.short, icon: p.emoji })),
+    styleIndex() { return this.place; },
+    setStyle(i) { this.place = i; this.flash = 1; this.setup(); },
     init(app) {
       this.app = app;
       this.place = 0;

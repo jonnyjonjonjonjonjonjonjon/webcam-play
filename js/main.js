@@ -89,6 +89,15 @@ class App {
       const s = Math.max(70, H * 0.13);
       this.targets.push({ id: 'home', x: 0, y: 0, w: s, h: s, corner: 'home', hold: HOLD_CORNER });
       this.targets.push({ id: 'next', x: W - s, y: 0, w: s, h: s, corner: 'next', hold: HOLD_CORNER });
+      // Style buttons along the bottom (Filters: pick an animal, element, place...).
+      const chips = this.mode.buttons ? this.mode.buttons() : null;
+      if (chips && chips.length) {
+        const cs = Math.min(H * 0.1, (W * 0.8) / chips.length), gap = cs * 0.15;
+        const rowW = chips.length * cs + (chips.length - 1) * gap;
+        chips.forEach((c, i) => {
+          this.targets.push({ id: 'chip:' + i, x: (W - rowW) / 2 + i * (cs + gap), y: H - cs - H * 0.02, w: cs, h: cs, chip: c, index: i, hold: HOLD_CORNER });
+        });
+      }
     }
     this.hover.clear();
   }
@@ -144,6 +153,7 @@ class App {
     this.fx.burst(t.x + t.w / 2, t.y + t.h / 2, { count: 30, speed: 500, size: 6 });
     if (t.mode) this.setMode(t.mode);
     else if (t.item) this.mode.pick(t.item, this);
+    else if (t.chip) this.mode.choose(t.index, this);
     else if (t.corner === 'home') { if (!(this.mode && this.mode.home && this.mode.home(this))) this.goHome(); }
     else if (t.corner === 'next') this.nextMode();
   }
@@ -222,6 +232,7 @@ class App {
     this.drawHands();
     if (this.targets.some((t) => t.item)) this.drawHome(this.mode ? this.mode.menuTitle || this.mode.title : 'Webcam Play');
     if (this.mode) this.drawCorners();
+    if (this.targets.some((t) => t.chip)) this.drawChips();
     this.drawToast();
     if (this.debug) this.drawDebug();
   }
@@ -360,6 +371,42 @@ class App {
     ctx.restore();
   }
 
+  drawChips() {
+    const { ctx, H } = this;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const t of this.targets) {
+      if (!t.chip) continue;
+      const p = this.hover.get(t.id) || 0;
+      const on = this.mode.buttonActive && this.mode.buttonActive(t.index);
+      ctx.globalAlpha = on ? 0.95 : 0.6 + p * 0.4;
+      roundRect(ctx, t.x, t.y, t.w, t.h, t.w * 0.2);
+      ctx.fillStyle = 'rgba(20,14,50,0.75)';
+      ctx.fill();
+      if (p > 0) {
+        ctx.save(); ctx.clip();
+        ctx.fillStyle = 'rgba(255,214,10,0.45)';
+        ctx.fillRect(t.x, t.y + t.h * (1 - p), t.w, t.h * p);
+        ctx.restore();
+      }
+      ctx.lineWidth = H * (on ? 0.007 : 0.003);
+      ctx.strokeStyle = on ? '#ffd60a' : 'rgba(255,255,255,0.35)';
+      roundRect(ctx, t.x, t.y, t.w, t.h, t.w * 0.2);
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.font = `${t.h * 0.42}px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif`;
+      ctx.fillText(t.chip.icon, t.x + t.w / 2, t.y + t.h * 0.4);
+      ctx.font = `700 ${t.h * 0.16}px "Baloo 2", system-ui, sans-serif`;
+      ctx.fillText(t.chip.label, t.x + t.w / 2, t.y + t.h * 0.82, t.w * 0.95);
+      // keyboard number in the corner
+      ctx.globalAlpha *= 0.6;
+      ctx.font = `700 ${t.h * 0.14}px "Baloo 2", system-ui, sans-serif`;
+      ctx.fillText(String(t.index + 1), t.x + t.w * 0.13, t.y + t.h * 0.13);
+    }
+    ctx.restore();
+  }
+
   drawToast() {
     if (this.toast.t <= 0) return;
     const { ctx, W, H } = this;
@@ -369,11 +416,12 @@ class App {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const w = ctx.measureText(this.toast.text).width + H * 0.08;
-    roundRect(ctx, W / 2 - w / 2, H * 0.86, w, H * 0.08, H * 0.04);
+    const ty = this.targets.some((t) => t.chip) ? H * 0.74 : H * 0.86; // above the style buttons
+    roundRect(ctx, W / 2 - w / 2, ty, w, H * 0.08, H * 0.04);
     ctx.fillStyle = 'rgba(20,14,50,0.8)';
     ctx.fill();
     ctx.fillStyle = '#fff';
-    ctx.fillText(this.toast.text, W / 2, H * 0.9);
+    ctx.fillText(this.toast.text, W / 2, ty + H * 0.04);
     ctx.restore();
   }
 

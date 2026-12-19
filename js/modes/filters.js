@@ -62,7 +62,19 @@ export const filters = {
     return true;
   },
 
+  // Style buttons for the current filter (shown along the bottom; keys 1-9 too).
+  buttons() { return this.cur && this.cur.styles ? this.cur.styles : null; },
+  buttonActive(i) { return this.cur && this.cur.styleIndex && this.cur.styleIndex() === i; },
+  choose(i) {
+    const f = this.cur;
+    if (!f || !f.styles || !f.styles[i]) return false;
+    f.setStyle(i);
+    this.app.say(`${f.styles[i].icon} ${f.styles[i].label}`);
+    return true;
+  },
+
   key(k) {
+    if (this.cur && /^[1-9]$/.test(k)) { this.choose(+k - 1); return true; } // not game keys while in a filter
     if (k === 'arrowright') this.next();
     else if (k === 'arrowleft') {
       const i = this.cur ? this.list.indexOf(this.cur) : 0;

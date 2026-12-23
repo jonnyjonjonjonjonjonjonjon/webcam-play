@@ -34,7 +34,9 @@ balloons, bubbles and light using your whole body.
 ### Filters
 
 Pick 🎭 **Filters** (or press **C**), then hold your hand over a filter. ⏭️ goes to
-the next filter and 🏠 goes back to the filter menu. **Clap** to change each filter's style.
+the next filter and 🏠 goes back to the filter menu. To change a filter's style (which animal,
+element, place and so on), hold your hand over one of the buttons along the bottom, click it,
+press its number key (**1–9**), or **clap** to step to the next one.
 
 | Filter | What happens |
 | --- | --- |

@@ -12,12 +12,18 @@ const LIMBS = [[11, 13], [13, 15], [12, 14], [14, 16], [23, 25], [25, 27], [24, 
 export function makeSkeleton() {
   return {
     id: 'skeleton', title: 'Skeleton & robot', icon: '💀', color: '#e0fbfc',
-    hint: 'X-ray vision! Clap to turn into a robot.',
+    hint: 'X-ray vision! Clap (or pick at the bottom) to turn into a robot.',
     videoDim: 0.55,
+    styles: [{ label: 'Skeleton', icon: '💀' }, { label: 'Robot', icon: '🤖' }],
     init(app) { this.app = app; this.robot = false; this.t = 0; },
+    styleIndex() { return this.robot ? 1 : 0; },
+    setStyle(i) { if ((i === 1) !== this.robot) this.toggle(); },
     onShockwave() {
-      this.robot = !this.robot;
+      this.toggle();
       this.app.say(this.robot ? 'Robot suit! 🤖' : 'Skeleton x-ray! 💀');
+    },
+    toggle() {
+      this.robot = !this.robot;
       const s = this.app.sfx;
       if (s.allow(4)) { if (this.robot) { s.tone('square', 220, 440, 0.12, 0.15); s.tone('square', 440, 330, 0.15, 0.15, 0.12); } else { s.noiseBurst(0.25, 0.4, 3000, 3); s.noiseBurst(0.2, 0.4, 2500, 3, 0.12); } }
     },
@@ -269,8 +275,11 @@ const ELEMENTS = [
 export function makeElements() {
   return {
     id: 'elements', title: 'Elemental bodies', icon: '🔥', color: '#ff6b35',
-    hint: 'You are made of fire! Clap to change element.',
+    hint: 'You are made of fire! Clap, or pick an element at the bottom.',
     videoDim: 0.82,
+    styles: ELEMENTS.map((e) => ({ label: e.name, icon: e.emoji })),
+    styleIndex() { return this.el; },
+    setStyle(i) { this.el = i; },
     init(app) {
       this.app = app;
       this.el = 0;

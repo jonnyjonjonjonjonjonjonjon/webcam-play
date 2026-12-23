@@ -9,7 +9,7 @@
 // Everything is stored in *mirrored* space, so it lines up with the mirrored
 // video the players see.
 
-import { FilesetResolver, ImageSegmenter, PoseLandmarker, FaceDetector } from '../vendor/mediapipe/vision_bundle.mjs';
+import { FilesetResolver, ImageSegmenter, PoseLandmarker, FaceDetector, FaceLandmarker } from '../vendor/mediapipe/vision_bundle.mjs';
 
 const GRID_W = 160; // collision grid resolution (height follows camera aspect)
 const KEY_POINTS = [0, 11, 12, 13, 14, 15, 16, 19, 20, 23, 24, 25, 26, 27, 28]; // nose, shoulders, elbows, wrists, hands, hips, knees, ankles
@@ -86,6 +86,13 @@ export class Tracker {
     this.nextFaceId = 1;
     this.faceMs = 0;
     this.tileHit = [];       // when each face tile last found a face
+    // Face mesh (face swap): 478 points per face, tracked on a still copy of the
+    // camera frame (snap) so the picture and the faces always line up.
+    this.wantMesh = false;
+    this.meshes = [];        // [{id, pts: Float32Array(x,y,...) normalized mirrored, cx, cy, w, lastSeen}]
+    this.nextMeshId = 1;
+    this.meshFrame = 0;
+    this.meshMs = 0;
     this.coldTile = 0;
     this.lastVideoTime = -1;
     this.lastTrackTime = 0;
@@ -297,8 +304,14 @@ export class Tracker {
       this.checkPoseSpeed(performance.now() - p0);
       this.ingestPoses(list, dt, now);
     } catch (e) { console.warn('pose failed', e); }
+    if (this.wantMesh) this.snapshot(v, now);
     if (this.wantFaces) {
-      try { this.detectFaces(v, now); } catch (e) { console.warn('faces failed', e); }
+      // With the mesh following faces, the face finder only needs to look for new ones now and then.
+      const busy = this.wantMesh && this.meshes.length && this.meshFrame++ % 3;
+      if (!busy) try { this.detectFaces(v, now); } catch (e) { console.warn('faces failed', e); }
+    }
+    if (this.wantMesh) {
+      try { this.trackMeshes(now); } catch (e) { console.warn('face mesh failed', e); }
     }
     const t1 = performance.now();
     this.trackCost = this.trackCost * 0.8 + (t1 - t0) * 0.2;
@@ -435,6 +448,73 @@ export class Tracker {
       }));
     } catch (e) { console.warn('face finder failed to load', e); }
     this.faceLoading = false;
+  }
+
+  snapshot(v, now) {
+    if (!this.snap) { this.snap = document.createElement('canvas'); this.snapCtx = this.snap.getContext('2d'); }
+    const vw = v.videoWidth, vh = v.videoHeight;
+    if (this.snap.width !== vw || this.snap.height !== vh) { this.snap.width = vw; this.snap.height = vh; }
+    this.snapCtx.drawImage(v, 0, 0);
+    this.snapTime = now;
+  }
+
+  async loadMesh() {
+    if (this.mesher || this.meshLoading) return;
+    this.meshLoading = true;
+    try {
+      this.mesher = await createWithFallback((delegate) => FaceLandmarker.createFromOptions(this.fileset, {
+        baseOptions: { modelAssetPath: this.base + 'models/face_landmarker.task', delegate },
+        runningMode: 'IMAGE',
+        numFaces: 1,
+        minFaceDetectionConfidence: 0.4,
+        minFacePresenceConfidence: 0.4,
+      }));
+    } catch (e) { console.warn('face mesh failed to load', e); }
+    this.meshLoading = false;
+  }
+
+  // For each face (followed from last time, or newly found by the face finder) cut a
+  // square around it out of the still frame and run the face mesh on just that, so
+  // small faces far from the camera still get a detailed mesh.
+  trackMeshes(now) {
+    if (!this.mesher) { this.loadMesh(); return; }
+    const t0 = performance.now();
+    const snap = this.snap, vw = snap.width, vh = snap.height;
+    if (!this.meshCanvas) { this.meshCanvas = document.createElement('canvas'); this.meshCanvas.width = this.meshCanvas.height = 256; this.meshCtx = this.meshCanvas.getContext('2d'); }
+    const c = this.meshCanvas, g = this.meshCtx;
+    const regions = [];
+    for (const m of this.meshes) if (now - m.lastSeen < 300) regions.push({ id: m.id, cx: m.cx, cy: m.cy, w: m.w });
+    for (const f of this.faces) {
+      if (now - f.lastSeen > 300) continue;
+      const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
+      if (regions.some((r) => Math.hypot((r.cx - cx) * vw, (r.cy - cy) * vh) < Math.max(r.w, f.w) * vw * 0.6)) continue;
+      regions.push({ id: null, cx, cy, w: f.w * 1.1 });
+    }
+    const next = [];
+    for (const r of regions) {
+      const side = Math.max(48, r.w * vw * 2.2);
+      const rx = (1 - r.cx) * vw - side / 2, ry = r.cy * vh - side / 2;
+      g.clearRect(0, 0, 256, 256);
+      g.drawImage(snap, rx, ry, side, side, 0, 0, 256, 256);
+      const res = this.mesher.detect(c);
+      const lm = res.faceLandmarks && res.faceLandmarks[0];
+      if (!lm) { const old = this.meshes.find((m) => m.id === r.id); if (old) next.push(old); continue; }
+      const pts = new Float32Array(lm.length * 2);
+      let x0 = 1, x1 = 0, y0 = 1, y1 = 0;
+      for (let i = 0; i < lm.length; i++) {
+        const u = 1 - (rx + lm[i].x * side) / vw, v = (ry + lm[i].y * side) / vh;
+        pts[i * 2] = u; pts[i * 2 + 1] = v;
+        if (u < x0) x0 = u; if (u > x1) x1 = u; if (v < y0) y0 = v; if (v > y1) y1 = v;
+      }
+      const m = { id: r.id, pts, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, w: x1 - x0, lastSeen: now, frame: this.snapTime };
+      // two regions that found the same face: keep one
+      if (next.some((o) => o.lastSeen === now && Math.hypot((o.cx - m.cx) * vw, (o.cy - m.cy) * vh) < m.w * vw * 0.5)) continue;
+      if (m.id === null) m.id = this.nextMeshId++;
+      next.push(m);
+    }
+    this.meshes = next.filter((m) => now - m.lastSeen < 300);
+    const ms = performance.now() - t0;
+    this.meshMs = this.meshMs ? this.meshMs * 0.8 + ms * 0.2 : ms;
   }
 
   // The face model works on a small picture, so faces a couple of metres away are

@@ -45,6 +45,7 @@ export const filters = {
     this.cur = f;
     // The face finder costs a little, so it only runs for the face filters.
     this.app.tracker.wantFaces = !!f.faces;
+    this.app.tracker.wantMesh = !!f.mesh;
     this.app.fx.clear();
     this.app.say(f.hint);
     this.app.layoutTargets();
@@ -55,6 +56,7 @@ export const filters = {
     if (!this.cur) return false;
     this.cur = null;
     this.app.tracker.wantFaces = false;
+    this.app.tracker.wantMesh = false;
     this.app.layoutTargets();
     return true;
   },
@@ -88,7 +90,7 @@ export const filters = {
 
   onShockwave(x, y) { if (this.cur && this.cur.onShockwave) this.cur.onShockwave(x, y); },
 
-  exit(app) { app.tracker.wantFaces = false; },
+  exit(app) { app.tracker.wantFaces = false; app.tracker.wantMesh = false; },
 
   update(dt, app) {
     if (!this.cur) return;

@@ -9,3 +9,4 @@ Models in `/models` are Google's published MediaPipe models (Apache 2.0):
 - `pose_landmarker_lite.task`: faster skeleton, used automatically on slow computers
 - `selfie_segmenter.tflite`: person outline (the body collider)
 - `blaze_face_short_range.tflite`: face finder, used only by the face filters (animal faces, funhouse heads, face swap)
+- `face_landmarker.task`: 478-point face mesh, used only by Face swap

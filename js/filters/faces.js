@@ -337,87 +337,129 @@ function zoomCircle(ctx, app, x, y, r, k) {
 // ---------------------------------------------------------------------------
 // Face swap: faces trade places between neighbours. On your own, your face
 // turns upside down instead.
+//
+// Each face has a 478-point face mesh. A face is cut out along its outline,
+// stretched (an affine fit over eyes, nose, mouth, chin and outline) to fit the
+// other face, and pasted with a soft edge. The picture behind is the same still
+// frame the meshes were measured on, so the faces never lag behind the video.
 
-const FACE_W = 192, FACE_H = 240;
+// Face outline, in order round the face (MediaPipe face mesh indices).
+const OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377,
+  152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
+// Points the faces are matched on: eye corners, brows, nose, mouth, chin, outline.
+const MATCH = [33, 133, 362, 263, 70, 300, 168, 1, 4, 61, 291, 0, 17, 152, 10, 234, 454, 58, 288, 132, 361, 21, 251];
 
 export function makeFaceSwap() {
   return {
     id: 'faceswap', title: 'Face swap', icon: '🔄', color: '#c77dff',
-    faces: true,
-    hint: 'Stand next to someone and swap faces! Clap to switch who gets whose.',
+    faces: true, mesh: true,
+    hint: 'Sit or stand next to someone and swap faces! Clap to switch who gets whose.',
     videoDim: 0,
-    init(app) {
-      this.app = app;
-      this.canvases = [];
-      this.rot = 0;
-      this.feather = makeFeather();
-    },
+    init(app) { this.app = app; this.rot = 0; this.off = document.createElement('canvas'); this.offCtx = this.off.getContext('2d'); },
     onShockwave() { this.rot++; this.app.sfx.select(); },
     update(dt, app, ppl) { this.ppl = ppl.filter((p) => p.face); },
     draw(ctx, app) {
-      const faces = this.ppl || [];
-      // Cut every face out into its own upright, same-sized picture with soft edges.
-      faces.forEach((p, i) => {
-        if (!this.canvases[i]) { const c = document.createElement('canvas'); c.width = FACE_W; c.height = FACE_H; this.canvases[i] = c; }
-        cutFace(this.canvases[i], app, p.face, this.feather);
+      const t = app.tracker;
+      if (!t.snap || !t.mesher) return; // still loading: plain camera picture
+      // background: the still frame the faces were measured on
+      drawSnap(ctx, app);
+      const b = app.body;
+      const meshes = t.meshes.slice().sort((a, c) => a.cx - c.cx).map((m) => {
+        const P = (i) => { const [x, y] = b.toScreen(m.pts[i * 2], m.pts[i * 2 + 1]); return { x, y }; };
+        return { m, P, w: m.w * b.dw };
       });
-      if (faces.length === 1) {
-        const f = faces[0].face;
-        pasteFace(ctx, this.canvases[0], f, true);
+      if (meshes.length === 1) {
+        // on your own: your face upside down, turned about its middle
+        const f = meshes[0], c = f.P(168), n = f.P(1);
+        const cx = (c.x + n.x) / 2, cy = (c.y + n.y) / 2;
+        paste(ctx, app, this, f, f, { a: -1, b: 0, c: 0, d: -1, e: 2 * cx, f: 2 * cy });
         say(ctx, 'Get a friend in to swap faces!', app.W / 2, app.H * 0.12, app.H * 0.045);
         return;
       }
-      if (!faces.length) return;
-      const n = faces.length;
-      const shift = 1 + (this.rot % Math.max(1, n - 1));
-      faces.forEach((p, i) => pasteFace(ctx, this.canvases[(i + shift) % n], p.face, false));
+      const n = meshes.length;
+      if (n < 2) return;
+      const shift = 1 + (this.rot % (n - 1));
+      for (let i = 0; i < n; i++) {
+        const dst = meshes[i], src = meshes[(i + shift) % n];
+        paste(ctx, app, this, src, dst, fitAffine(MATCH.map(src.P), MATCH.map(dst.P)));
+      }
     },
   };
 }
 
-function makeFeather() {
-  const c = document.createElement('canvas');
-  c.width = FACE_W; c.height = FACE_H;
-  const g = c.getContext('2d');
-  const grad = g.createRadialGradient(FACE_W / 2, FACE_H / 2, FACE_W * 0.25, FACE_W / 2, FACE_H / 2, FACE_W / 2);
-  grad.addColorStop(0, 'rgba(0,0,0,1)');
-  grad.addColorStop(0.7, 'rgba(0,0,0,1)');
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
+function drawSnap(g, app) {
+  const { body, tracker } = app;
   g.save();
-  g.translate(FACE_W / 2, FACE_H / 2);
-  g.scale(1, FACE_H / FACE_W);
-  g.translate(-FACE_W / 2, -FACE_H / 2);
-  g.fillStyle = grad;
-  g.fillRect(0, 0, FACE_W, FACE_H);
+  g.translate(body.ox + body.dw, body.oy);
+  g.scale(-1, 1);
+  g.drawImage(tracker.snap, 0, 0, body.dw, body.dh);
   g.restore();
-  return c;
 }
 
-// The face box: head width wide, a bit taller, centred just below the eyes.
-function cutFace(c, app, f, feather) {
-  const g = c.getContext('2d');
-  const k = FACE_W / (f.size * 0.95);
+// Paste the src face, moved by transform T (screen to screen), inside dst's outline.
+function paste(ctx, app, st, src, dst, T) {
+  // outline of the destination face, pulled in a little so no hair or background shows
+  const pts = OVAL.map(dst.P);
+  let cx = 0, cy = 0;
+  for (const p of pts) { cx += p.x; cy += p.y; }
+  cx /= pts.length; cy /= pts.length;
+  const k = 0.93;
+  const poly = pts.map((p) => ({ x: cx + (p.x - cx) * k, y: cy + (p.y - cy) * k }));
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of poly) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+  const feather = Math.max(2, dst.w * 0.035);
+  const pad = feather * 3;
+  x0 = Math.floor(x0 - pad); y0 = Math.floor(y0 - pad);
+  const w = Math.ceil(x1 + pad) - x0, h = Math.ceil(y1 + pad) - y0;
+  if (w < 4 || h < 4 || w > app.W * 2) return;
+  const off = st.off, g = st.offCtx;
+  if (off.width < w || off.height < h) { off.width = Math.max(off.width, w); off.height = Math.max(off.height, h); }
+  g.setTransform(1, 0, 0, 1, 0, 0);
   g.globalCompositeOperation = 'source-over';
-  g.clearRect(0, 0, FACE_W, FACE_H);
-  g.save();
-  g.translate(FACE_W / 2, FACE_H / 2);
-  g.scale(k, k);
-  g.rotate(-f.angle);
-  g.translate(-f.cx, -f.cy);
-  drawVideo(g, app);
-  g.restore();
+  g.clearRect(0, 0, off.width, off.height);
+  // the moved face, drawn in this little canvas's own coordinates
+  g.setTransform(T.a, T.b, T.c, T.d, T.e - x0, T.f - y0);
+  drawSnap(g, app);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  // keep only the inside of the outline, with a soft edge
   g.globalCompositeOperation = 'destination-in';
-  g.drawImage(feather, 0, 0);
+  g.filter = `blur(${feather.toFixed(1)}px)`;
+  g.beginPath();
+  poly.forEach((p, i) => (i ? g.lineTo(p.x - x0, p.y - y0) : g.moveTo(p.x - x0, p.y - y0)));
+  g.closePath();
+  g.fillStyle = '#000';
+  g.fill();
+  g.filter = 'none';
   g.globalCompositeOperation = 'source-over';
+  ctx.drawImage(off, 0, 0, w, h, x0, y0, w, h);
 }
 
-function pasteFace(ctx, c, f, flip) {
-  const k = (f.size * 0.95) / FACE_W;
-  ctx.save();
-  ctx.translate(f.cx, f.cy);
-  ctx.rotate(f.angle + (flip ? Math.PI : 0));
-  ctx.scale(k, k);
-  ctx.drawImage(c, -FACE_W / 2, -FACE_H / 2);
-  ctx.restore();
+// Least-squares affine transform taking points S onto points D.
+// Returns canvas setTransform values: x' = a x + c y + e, y' = b x + d y + f.
+function fitAffine(S, D) {
+  let sxx = 0, sxy = 0, syy = 0, sx = 0, sy = 0, n = S.length;
+  let ux = 0, uy = 0, u1 = 0, vx = 0, vy = 0, v1 = 0;
+  for (let i = 0; i < n; i++) {
+    const { x, y } = S[i], X = D[i].x, Y = D[i].y;
+    sxx += x * x; sxy += x * y; syy += y * y; sx += x; sy += y;
+    ux += X * x; uy += X * y; u1 += X;
+    vx += Y * x; vy += Y * y; v1 += Y;
+  }
+  // normal equations M [p q r] = rhs, with M = [[sxx sxy sx],[sxy syy sy],[sx sy n]]
+  const M = [[sxx, sxy, sx], [sxy, syy, sy], [sx, sy, n]];
+  const solve = (r) => {
+    const A = M.map((row, i) => [...row, r[i]]);
+    for (let c = 0; c < 3; c++) {
+      let piv = c;
+      for (let r2 = c + 1; r2 < 3; r2++) if (Math.abs(A[r2][c]) > Math.abs(A[piv][c])) piv = r2;
+      [A[c], A[piv]] = [A[piv], A[c]];
+      const d = A[c][c] || 1e-9;
+      for (let k = c; k < 4; k++) A[c][k] /= d;
+      for (let r2 = 0; r2 < 3; r2++) if (r2 !== c) { const f = A[r2][c]; for (let k = c; k < 4; k++) A[r2][k] -= f * A[c][k]; }
+    }
+    return [A[0][3], A[1][3], A[2][3]];
+  };
+  const [a, c, e] = solve([ux, uy, u1]);
+  const [b, d, f] = solve([vx, vy, v1]);
+  return { a, b, c, d, e, f };
 }
-

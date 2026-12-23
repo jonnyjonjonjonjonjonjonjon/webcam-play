@@ -19,6 +19,7 @@ const ANIMALS = [
 export function makeAnimals() {
   return {
     id: 'animals', title: 'Animal faces', icon: '🐱', color: '#ffb347',
+    faces: true,
     hint: 'Raise both hands up high to ROAR! Pick an animal at the bottom, or clap to swap.',
     videoDim: 0,
     // 'Mix' gives everyone a different animal; the others put everyone in the same one.
@@ -37,6 +38,7 @@ export function makeAnimals() {
         const f = p.face;
         if (!f) continue;
         const P = p.pts;
+        if (!P) continue;
         // Both wrists above the top of the head.
         const top = f.ey - f.size * 0.6;
         const up = P[15].vis > 0.4 && P[16].vis > 0.4 && P[15].y < top && P[16].y < top;
@@ -196,6 +198,7 @@ const LOOKS = [
 export function makeFunhouse() {
   return {
     id: 'funhouse', title: 'Funhouse heads', icon: '🤪', color: '#06d6a0',
+    faces: true,
     hint: 'Jump for a new silly head! Or pick one at the bottom.',
     videoDim: 0,
     // 'Mix': everyone different, jump to shuffle. The others give everyone the same head.
@@ -221,6 +224,7 @@ export function makeFunhouse() {
       for (const p of ppl) {
         if (!this.look.has(p.id)) this.look.set(p.id, (p.id - 1) % LOOKS.length);
         // Jump: shoulders and hips all moving up fast.
+        if (!p.pts) continue;
         const P = p.pts, sh = Math.hypot(P[11].x - P[12].x, P[11].y - P[12].y) || 100;
         const vy = (P[11].vy + P[12].vy) / 2;
         const hips = P[23].vis > 0.3 && P[24].vis > 0.3 ? (P[23].vy + P[24].vy) / 2 : vy;
@@ -339,6 +343,7 @@ const FACE_W = 192, FACE_H = 240;
 export function makeFaceSwap() {
   return {
     id: 'faceswap', title: 'Face swap', icon: '🔄', color: '#c77dff',
+    faces: true,
     hint: 'Stand next to someone and swap faces! Clap to switch who gets whose.',
     videoDim: 0,
     init(app) {

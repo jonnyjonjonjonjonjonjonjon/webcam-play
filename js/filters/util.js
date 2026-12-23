@@ -18,29 +18,59 @@ export function people(app) {
     const person = { id: p.id, pts, face: faceOf(pts) };
     out.push(person);
   }
-  out.sort((a, b) => a.pts[0].x - b.pts[0].x);
+  // Faces from the face finder (when a face filter asked for it). They are better
+  // than the pose tracker's head points, and find people the pose tracker missed.
+  if (tracker.wantFaces) {
+    for (const d of tracker.faces) {
+      if (now - d.lastSeen > 400) continue;
+      const k = d.kp.map((q) => { const [x, y] = body.toScreen(q.x, q.y); return { x, y, vis: 1 }; });
+      // keypoints: 0/1 eyes, 2 nose tip, 3 mouth, 4/5 ears
+      const [bx0, by0] = body.toScreen(d.x, d.y);
+      const f = makeFace(k[0], k[1], k[2], k[3], k[4], k[5], (d.w * body.dw));
+      if (!f) continue;
+      // Same person as a pose skeleton? Then give that skeleton this better face.
+      let owner = null, bd = f.size * 0.8;
+      for (const p of out) {
+        if (!p.pts) continue;
+        const n = p.pts[0];
+        if (n.vis < 0.3) continue;
+        const dd = Math.hypot(n.x - f.nose.x, n.y - f.nose.y);
+        if (dd < bd && !p.faceFromFinder) { bd = dd; owner = p; }
+      }
+      if (owner) { owner.face = f; owner.faceFromFinder = true; }
+      else out.push({ id: 1000 + d.id, pts: null, face: f, faceFromFinder: true });
+    }
+  }
+  const xOf = (p) => (p.face ? p.face.cx : p.pts[0].x);
+  out.sort((a, b) => xOf(a) - xOf(b));
   return out;
 }
 
 // A face from the pose points: centre between the eyes, head width, tilt.
 // Landmarks: 0 nose, 2/5 eyes, 7/8 ears, 9/10 mouth corners.
 export function faceOf(P) {
-  const n = P[0], le = P[2], re = P[5];
-  if (n.vis < 0.5 || le.vis < 0.3 || re.vis < 0.3) return null;
-  // Screen is mirrored, so the person's right eye (5) is on the left.
+  if (P[0].vis < 0.5 || P[2].vis < 0.3 || P[5].vis < 0.3) return null;
+  const mouth = P[9].vis > 0.3 && P[10].vis > 0.3 ? { x: (P[9].x + P[10].x) / 2, y: (P[9].y + P[10].y) / 2 } : null;
+  return makeFace(P[2], P[5], P[0], mouth, P[7], P[8], 0);
+}
+
+// Build a face from two eyes, nose, mouth (or null) and two ears (vis < 0.3 = unseen).
+export function makeFace(eyeA, eyeB, n, mouthPt, earA, earB, minSize) {
+  // le = the eye on the right of the screen, re = on the left
+  const [re, le] = eyeA.x < eyeB.x ? [eyeA, eyeB] : [eyeB, eyeA];
   const ex = (le.x + re.x) / 2, ey = (le.y + re.y) / 2;
   const eyeD = Math.hypot(le.x - re.x, le.y - re.y);
-  const earD = P[7].vis > 0.3 && P[8].vis > 0.3 ? Math.hypot(P[7].x - P[8].x, P[7].y - P[8].y) : 0;
+  const earD = earA.vis > 0.3 && earB.vis > 0.3 ? Math.hypot(earA.x - earB.x, earA.y - earB.y) : 0;
   // Head width: ear to ear, but never less than the eyes suggest (turned heads).
-  const size = Math.max(earD, eyeD * 2.6, 20);
+  const size = Math.max(earD, eyeD * 2.6, minSize, 20);
   let angle = Math.atan2(le.y - re.y, le.x - re.x);
-  if (Math.abs(angle) > 1.2) angle = 0; // eyes swapped by a bad frame: keep upright
+  if (Math.abs(angle) > 1.0) angle = 0; // a bad frame: keep upright
   // Unit vectors across (right on screen) and down the face.
   const ax = Math.cos(angle), ay = Math.sin(angle);
   const dx = -ay, dy = ax;
   // Head centre sits a little below the eyes.
   const cx = ex + dx * size * 0.12, cy = ey + dy * size * 0.12;
-  const mouth = P[9].vis > 0.3 && P[10].vis > 0.3 ? { x: (P[9].x + P[10].x) / 2, y: (P[9].y + P[10].y) / 2 } : { x: n.x + dx * size * 0.2, y: n.y + dy * size * 0.2 };
+  const mouth = mouthPt || { x: n.x + dx * size * 0.2, y: n.y + dy * size * 0.2 };
   return { ex, ey, cx, cy, size, angle, ax, ay, dx, dy, nose: n, le, re, mouth };
 }
 

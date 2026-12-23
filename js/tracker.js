@@ -9,7 +9,7 @@
 // Everything is stored in *mirrored* space, so it lines up with the mirrored
 // video the players see.
 
-import { FilesetResolver, ImageSegmenter, PoseLandmarker } from '../vendor/mediapipe/vision_bundle.mjs';
+import { FilesetResolver, ImageSegmenter, PoseLandmarker, FaceDetector } from '../vendor/mediapipe/vision_bundle.mjs';
 
 const GRID_W = 160; // collision grid resolution (height follows camera aspect)
 const KEY_POINTS = [0, 11, 12, 13, 14, 15, 16, 19, 20, 23, 24, 25, 26, 27, 28]; // nose, shoulders, elbows, wrists, hands, hips, knees, ankles
@@ -79,6 +79,14 @@ export class Tracker {
 
     this.persons = [];       // [{id, pts:[{x,y,vx,vy,vis}] (normalized mirrored), lastSeen}]
     this.claps = [];         // clap events since last read: {u, v}
+    // Face finder: only runs while a face filter wants it (wantFaces). The pose
+    // tracker often misses a second person sitting close by; this finds every face.
+    this.wantFaces = false;
+    this.faces = [];         // [{id, x, y, w, h, kp:[6 x {x,y}], lastSeen}] normalized, mirrored
+    this.nextFaceId = 1;
+    this.faceMs = 0;
+    this.tileHit = [];       // when each face tile last found a face
+    this.coldTile = 0;
     this.lastVideoTime = -1;
     this.lastTrackTime = 0;
     this.trackFps = 0;
@@ -289,6 +297,9 @@ export class Tracker {
       this.checkPoseSpeed(performance.now() - p0);
       this.ingestPoses(list, dt, now);
     } catch (e) { console.warn('pose failed', e); }
+    if (this.wantFaces) {
+      try { this.detectFaces(v, now); } catch (e) { console.warn('faces failed', e); }
+    }
     const t1 = performance.now();
     this.trackCost = this.trackCost * 0.8 + (t1 - t0) * 0.2;
     this.lastTrackEnd = t1;
@@ -411,6 +422,97 @@ export class Tracker {
       next.push(p);
     }
     this.persons = next;
+  }
+
+  async loadFaces() {
+    if (this.faceDet || this.faceLoading) return;
+    this.faceLoading = true;
+    try {
+      this.faceDet = await createWithFallback((delegate) => FaceDetector.createFromOptions(this.fileset, {
+        baseOptions: { modelAssetPath: this.base + 'models/blaze_face_short_range.tflite', delegate },
+        runningMode: 'IMAGE',
+        minDetectionConfidence: 0.5,
+      }));
+    } catch (e) { console.warn('face finder failed to load', e); }
+    this.faceLoading = false;
+  }
+
+  // The face model works on a small picture, so faces a couple of metres away are
+  // too small in the whole frame (it finds none at 2 m). Look at overlapping squares
+  // instead (3 across, 2 down), then merge. To keep it cheap, squares that found a face
+  // recently are checked every time and one of the others is checked in turn.
+  detectFaces(v, now) {
+    if (!this.faceDet) { this.loadFaces(); return; }
+    const t0 = performance.now();
+    const vw = v.videoWidth, vh = v.videoHeight;
+    if (!this.faceCanvas) { this.faceCanvas = document.createElement('canvas'); this.faceCtx = this.faceCanvas.getContext('2d'); }
+    const c = this.faceCanvas, g = this.faceCtx;
+    const s = Math.round(vh * 0.62);
+    const squares = [];
+    for (const ty of [0, vh - s]) for (const tx of [0, (vw - s) / 2, vw - s]) squares.push([tx, ty, s, s]);
+    const pickTiles = [];
+    squares.forEach((_, i) => { if (now - (this.tileHit[i] || -1e9) < 600) pickTiles.push(i); });
+    for (let k = 0; k < squares.length; k++) {
+      const i = (this.coldTile + k) % squares.length;
+      if (!pickTiles.includes(i)) { pickTiles.push(i); this.coldTile = i + 1; break; }
+    }
+    const found = [];
+    for (const ti of pickTiles) {
+      const [tx, ty, tw, th] = squares[ti];
+      const cw = 256, ch = Math.round(256 * th / tw);
+      if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
+      g.drawImage(v, tx, ty, tw, th, 0, 0, cw, ch);
+      const res = this.faceDet.detect(c);
+      for (const d of res.detections || []) {
+        const b = d.boundingBox, kp = d.keypoints || [];
+        if (!b || kp.length < 6) continue;
+        // to normalised, mirrored frame coordinates
+        const X = (px) => 1 - (tx + px * tw) / vw, Y = (py) => (ty + py * th) / vh;
+        const x0 = X((b.originX + b.width) / cw), y0 = Y(b.originY / ch);
+        found.push({ ti,
+          x: x0, y: y0, w: (b.width / cw) * tw / vw, h: (b.height / ch) * th / vh,
+          kp: kp.map((k) => ({ x: X(k.x), y: Y(k.y) })),
+          score: d.categories && d.categories[0] ? d.categories[0].score : 0.5,
+        });
+      }
+    }
+    const same = (a, b) => Math.abs(a.x + a.w / 2 - b.x - b.w / 2) < Math.max(a.w, b.w) * 0.5 && Math.abs(a.y + a.h / 2 - b.y - b.h / 2) < Math.max(a.h, b.h) * 0.5;
+    for (const f of found) this.tileHit[f.ti] = now; // check this square again next time
+    // Merge the same face seen in several tiles: keep the best one.
+    found.sort((a, b) => b.score - a.score);
+    const merged = [];
+    for (const f of found) {
+      const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
+      if (merged.some((m) => same(m, f))) continue;
+      merged.push(f);
+    }
+    // Keep ids steady (nearest face last time) and smooth the jitter.
+    const prev = this.faces.filter((f) => now - f.lastSeen < 400);
+    const next = [];
+    for (const f of merged) {
+      const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
+      let best = null, bd = Infinity;
+      for (const p of prev) {
+        if (p.taken) continue;
+        const d = Math.hypot(p.x + p.w / 2 - cx, p.y + p.h / 2 - cy);
+        if (d < Math.max(p.w, f.w) && d < bd) { bd = d; best = p; }
+      }
+      if (best) {
+        best.taken = true;
+        const k = now - best.lastSeen < 200 ? 0.45 : 0;
+        const mix = (a, b) => a * k + b * (1 - k);
+        best.x = mix(best.x, f.x); best.y = mix(best.y, f.y); best.w = mix(best.w, f.w); best.h = mix(best.h, f.h);
+        best.kp.forEach((p, i) => { p.x = mix(p.x, f.kp[i].x); p.y = mix(p.y, f.kp[i].y); });
+        best.lastSeen = now;
+        next.push(best);
+      } else {
+        next.push({ id: this.nextFaceId++, x: f.x, y: f.y, w: f.w, h: f.h, kp: f.kp, lastSeen: now });
+      }
+    }
+    for (const p of prev) { if (p.taken) delete p.taken; else next.push(p); }
+    this.faces = next;
+    const ms = performance.now() - t0;
+    this.faceMs = this.faceMs ? this.faceMs * 0.8 + ms * 0.2 : ms;
   }
 
   detectClap(person, now) {

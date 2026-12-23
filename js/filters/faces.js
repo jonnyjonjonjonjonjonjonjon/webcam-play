@@ -3,6 +3,7 @@
 // so they work from a couple of metres away, not just close up.
 
 import { drawVideo, ellipse, say } from './util.js';
+import { FaceWarp } from './facewarp.js';
 
 // ---------------------------------------------------------------------------
 // Animal faces: ears, nose and whiskers on everyone. Both hands up = ROAR.
@@ -358,12 +359,15 @@ export function makeFaceSwap() {
     init(app) { this.app = app; this.rot = 0; this.off = document.createElement('canvas'); this.offCtx = this.off.getContext('2d'); },
     onShockwave() { this.rot++; this.app.sfx.select(); },
     update(dt, app, ppl) { this.ppl = ppl.filter((p) => p.face); },
+    drawWarped: drawWarpedImpl,
     draw(ctx, app) {
       const t = app.tracker;
       if (!t.snap || !t.mesher) return; // still loading: plain camera picture
       // background: the still frame the faces were measured on
       drawSnap(ctx, app);
       const b = app.body;
+      if (!this.warp) this.warp = new FaceWarp();
+      if (this.warp.ok) { this.drawWarped(ctx, app); return; }
       const meshes = t.meshes.slice().sort((a, c) => a.cx - c.cx).map((m) => {
         const P = (i) => { const [x, y] = b.toScreen(m.pts[i * 2], m.pts[i * 2 + 1]); return { x, y }; };
         return { m, P, w: m.w * b.dw };
@@ -385,6 +389,24 @@ export function makeFaceSwap() {
       }
     },
   };
+}
+
+// Point-by-point warp with WebGL (the normal path; the affine one below is a fallback).
+function drawWarpedImpl(ctx, app) {
+  const t = app.tracker, b = app.body, warp = this.warp;
+  const meshes = t.meshes.slice().sort((a, c) => a.cx - c.cx);
+  if (!meshes.length) return;
+  if (!warp.ready) warp.setup(meshes[0].pts);
+  warp.begin(app.W, app.H, t.snap);
+  const toScreen = (u, v) => b.toScreen(u, v);
+  const n = meshes.length;
+  if (n === 1) warp.face(meshes[0].pts, meshes[0].pts, toScreen, true);
+  else {
+    const shift = 1 + (this.rot % (n - 1));
+    for (let i = 0; i < n; i++) warp.face(meshes[(i + shift) % n].pts, meshes[i].pts, toScreen);
+  }
+  ctx.drawImage(warp.canvas, 0, 0);
+  if (n === 1) say(ctx, 'Get a friend in to swap faces!', app.W / 2, app.H * 0.12, app.H * 0.045);
 }
 
 function drawSnap(g, app) {

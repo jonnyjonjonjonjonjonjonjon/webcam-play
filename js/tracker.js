@@ -218,7 +218,8 @@ export class Tracker {
         e.wantFaces = this.wantFaces; e.wantMesh = this.wantMesh;
         await this.takeSnap();
         if (this.engine !== engine) return;
-        this.takeResult(e.process(this.video, now));
+        const r = await e.process(this.video, now);
+        if (this.engine === engine) this.takeResult(r);
       };
       await e.load();
       if (this.engine === engine) this.engineLoaded();

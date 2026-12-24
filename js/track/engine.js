@@ -19,6 +19,13 @@ const POSE_MODELS = { full: 'models/pose_landmarker_full.task', lite: 'models/po
 const SLOW_POSE_MS = 40; // pose tracking slower than this per frame: step down the ladder below
 const BROKEN_AFTER = 12; // failed frames in a row before asking for a restart
 
+// Every model holds a graphics context, and browsers only allow a few per thread: Chrome
+// and Edge stop at 4 in a worker (16 on the page) and then kill the oldest one, which would
+// be a model still in use. So: count them, free old ones at once, and give the tiles of
+// big group mode to helper workers of their own.
+const MAX_IN_WORKER = 4, MAX_ON_PAGE = 12; // the page needs some for drawing
+const TILES_PER_HELPER = 4;
+
 // MediaPipe's pose detector only finds 1-2 people in a whole wide frame, even when
 // asked for more. So the frame is split into overlapping tiles, each with its own
 // tracker, and the results are merged. More tiles find more people but cost more,
@@ -66,7 +73,8 @@ function makeCanvas(w = 1, h = 1) {
 }
 
 export class TrackEngine {
-  // opts: { group, people, pose, cpu } from the page address and the G key.
+  // opts: { group, people, pose, cpu } from the page address and the G key;
+  // helpers: true in a worker, where contexts are scarce (see MAX_IN_WORKER).
   // onBroken(reason) is called when tracking can't carry on and needs a fresh engine.
   constructor(opts = {}, onBroken = () => {}) {
     this.opts = opts;
@@ -75,6 +83,7 @@ export class TrackEngine {
     this.delegate = '';
     this.closed = false;
     this.failures = 0;
+    this.live = 0;           // graphics contexts in use on this thread
 
     this.vw = 1280; this.vh = 720; // camera frame size
     this.gw = GRID_W;
@@ -129,20 +138,25 @@ export class TrackEngine {
       outputCategoryMask: false,
     }));
     await this.setGroupMode(!!this.opts.group);
-    if (!this.tiles) throw new Error('no body tracker could be loaded');
+    if (!this.tiles || !this.tiles.length) throw new Error('no body tracker could be loaded');
     const blank = makeCanvas(this.vw, this.vh);
     blank.getContext('2d').fillRect(0, 0, this.vw, this.vh);
     this.segmenter.segmentForVideo(this.segCanvas, 1, () => {});
-    for (const t of this.tiles) t.lm.detectForVideo(blank, 1);
+    await this.detectPoses(blank, 1);
   }
 
   // Make a model on the graphics chip, or on the processor if that doesn't work.
   async create(make) {
-    const on = (kind) => {
+    const on = async (kind) => {
       const canvas = makeCanvas();
       // The graphics chip was reset (laptop slept, driver restarted): every model on it is dead.
-      canvas.addEventListener('webglcontextlost', () => { if (!this.closed) this.onBroken('graphics reset'); });
-      return make(kind, canvas);
+      canvas.addEventListener('webglcontextlost', () => { if (!this.closed && !canvas.retired) this.onBroken('graphics reset'); });
+      this.live++;
+      try {
+        const model = await make(kind, canvas);
+        model.canvasUsed = canvas;
+        return model;
+      } catch (e) { this.freeContext(canvas); throw e; }
     };
     if (this.opts.cpu) { this.delegate = 'cpu'; return on('CPU'); }
     try {
@@ -156,11 +170,33 @@ export class TrackEngine {
     }
   }
 
+  // Close a model and hand its graphics context back now, not whenever memory is tidied up.
+  retire(model) {
+    if (!model) return;
+    try { model.close(); } catch (_) { /* already gone */ }
+    this.freeContext(model.canvasUsed);
+  }
+
+  freeContext(canvas) {
+    if (canvas.retired) return;
+    canvas.retired = true;
+    this.live--;
+    try {
+      const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+      const x = gl && gl.getExtension('WEBGL_lose_context');
+      if (x) x.loseContext();
+    } catch (_) { /* never had one */ }
+  }
+
+  closeTiles(tiles) {
+    for (const t of tiles) if (t.lm) this.retire(t.lm);
+    for (const h of new Set(tiles.map((t) => t.helper))) if (h) h.close();
+  }
+
   close() {
     this.closed = true;
-    for (const m of [this.segmenter, this.faceDet, this.mesher, ...(this.tiles || []).map((t) => t.lm)]) {
-      try { if (m) m.close(); } catch (_) { /* already gone */ }
-    }
+    for (const m of [this.segmenter, this.faceDet, this.mesher]) this.retire(m);
+    this.closeTiles(this.tiles || []);
   }
 
   makePose(kind, numPoses) {
@@ -173,6 +209,15 @@ export class TrackEngine {
       minPosePresenceConfidence: 0.5,
       minTrackingConfidence: 0.5,
     }));
+  }
+
+  // In a helper worker: only the trackers for some tiles, nothing else.
+  async loadTiles(kind, count) {
+    this.base = new URL('../../', import.meta.url).href;
+    this.fileset = await FilesetResolver.forVisionTasks(this.base + 'vendor/mediapipe/wasm');
+    this.tiles = [];
+    for (let i = 0; i < count; i++) this.tiles.push({ lm: await this.makePose(kind, 2) });
+    return this.delegate;
   }
 
   // Switch between normal play (one fast view) and big group mode (tiles, up to 8 people).
@@ -203,28 +248,43 @@ export class TrackEngine {
     const one = cols * rows === 1;
     const tw = one ? 1 : Math.min(1, (1 / cols) * (1 + TILE_OVERLAP));
     const th = one ? 1 : Math.min(1, (1 / rows) * (1 + TILE_OVERLAP * 1.5));
-    const tiles = [];
+    const tiles = [], helpers = [];
+    const helped = !one && !!this.opts.helpers;
+    // No room for the new trackers next to the old ones: let the old ones go first.
+    if (!helped && this.live + cols * rows > (this.opts.helpers ? MAX_IN_WORKER : MAX_ON_PAGE)) {
+      this.closeTiles(this.tiles || []);
+      this.tiles = [];
+    }
     try {
       for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
         const x = Math.max(0, Math.min(1 - tw, (c + 0.5) / cols - tw / 2));
         const y = Math.max(0, Math.min(1 - th, (r + 0.5) / rows - th / 2));
         const canvas = makeCanvas(Math.round(tw * this.vw), Math.round(th * this.vh));
-        tiles.push({
-          x, y, w: tw, h: th, canvas, ctx: canvas.getContext('2d'),
-          lm: await this.makePose(cfg.model, one ? this.maxPeople : 2),
-        });
+        const tile = { x, y, w: tw, h: th, canvas, ctx: canvas.getContext('2d') };
+        if (helped) {
+          let h = helpers[helpers.length - 1];
+          if (!h || h.count >= TILES_PER_HELPER) helpers.push(h = new TileHelper((why) => { if (!this.closed) this.onBroken(why); }));
+          tile.helper = h;
+          tile.slot = h.count++;
+        } else tile.lm = await this.makePose(cfg.model, one ? this.maxPeople : 2);
+        tiles.push(tile);
       }
+      const kinds = await Promise.all(helpers.map((h) => h.load(this.opts, cfg.model)));
+      if (kinds.length) this.delegate = kinds.includes('cpu') ? (this.delegate === 'gpu' ? 'mixed' : this.delegate) : this.delegate;
     } catch (e) {
       console.warn('pose tracker setup failed', e);
-      for (const t of tiles) try { t.lm.close(); } catch (_) { /* ignore */ }
+      this.closeTiles(tiles);
+      for (const h of helpers) h.close();
       this.switching = false;
       if (this.closed) return false;
-      return this.step < this.ladder.length - 1 ? this.nextStep() : false;
+      if (this.step < this.ladder.length - 1) return this.nextStep();
+      if (this.tiles && !this.tiles.length) this.onBroken('no body tracker could be loaded');
+      return false;
     }
-    if (this.closed) { for (const t of tiles) t.lm.close(); return false; }
+    if (this.closed) { this.closeTiles(tiles); return false; }
     const old = this.tiles || [];
     this.tiles = tiles;
-    for (const t of old) try { t.lm.close(); } catch (_) { /* ignore */ }
+    this.closeTiles(old);
     this.poseModel = cfg.model;
     this.grid = one ? '1' : `${cols}x${rows}`;
     this.numPoses = Math.min(this.maxPeople, one ? this.maxPeople : cols * rows);
@@ -240,17 +300,24 @@ export class TrackEngine {
   }
 
   // Run every tile's tracker on this frame and merge them into one list (camera coords).
-  detectPoses(v, now) {
-    const { vw, vh } = this;
-    const found = [];
-    for (const t of this.tiles) {
+  async detectPoses(v, now) {
+    const { vw, vh, tiles } = this;
+    const found = [], p0 = performance.now();
+    const answers = tiles.map((t) => {
       let src = v;
       if (t.w < 1 || t.h < 1) {
         t.ctx.drawImage(v, t.x * vw, t.y * vh, t.w * vw, t.h * vh, 0, 0, t.canvas.width, t.canvas.height);
         src = t.canvas;
       }
-      const res = t.lm.detectForVideo(src, now);
-      for (const lms of res.landmarks || []) {
+      return t.helper ? t.helper.detect(t.slot, src.transferToImageBitmap(), now) : t.lm.detectForVideo(src, now).landmarks || [];
+    });
+    let ms = performance.now() - p0;
+    const people = await Promise.all(answers);
+    if (tiles.some((t) => t.helper)) ms = performance.now() - p0;
+    this.lookMs = ms;
+    for (let i = 0; i < tiles.length; i++) {
+      const t = tiles[i];
+      for (const lms of people[i]) {
         const pts = lms.map((l) => ({ x: t.x + l.x * t.w, y: t.y + l.y * t.h, visibility: l.visibility }));
         // Drop tiny or doubtful skeletons (a sliver of someone at a tile edge, a poster).
         const sw = Math.hypot(pts[11].x - pts[12].x, (pts[11].y - pts[12].y) * vh / vw);
@@ -261,7 +328,7 @@ export class TrackEngine {
         found.push({ pts, central: Math.min(cx, 1 - cx, cy, 1 - cy) });
       }
     }
-    if (this.tiles.length === 1) return found.map((f) => f.pts);
+    if (tiles.length === 1) return found.map((f) => f.pts);
     // The same person seen by two overlapping tiles: keep one.
     found.sort((a, b) => b.central - a.central);
     const keep = [];
@@ -298,13 +365,16 @@ export class TrackEngine {
 
   // Run the models on one camera frame. now is the page's clock (ms).
   // Returns everything the page needs, in arrays of its own that it may keep.
-  process(frame, now) {
+  async process(frame, now) {
     const vw = frame.videoWidth || frame.width, vh = frame.videoHeight || frame.height;
     if (vw !== this.vw || vh !== this.vh) { this.vw = vw; this.vh = vh; this.sizeGrid(); this.sizeTiles(); }
     const t0 = performance.now();
     const dt = this.lastTrackTime ? Math.min(0.2, Math.max(0.001, (now - this.lastTrackTime) / 1000)) : 1 / 30;
     this.lastTrackTime = now;
     let failed = null;
+
+    // Pose. In big group mode the helpers work on it while the rest carries on here.
+    const looking = this.detectPoses(frame, now).then((list) => ({ list }), (error) => ({ error }));
 
     // Segmentation on a small mirrored copy of the frame.
     const c = this.segCtx, cw = this.segCanvas.width, ch = this.segCanvas.height;
@@ -321,13 +391,6 @@ export class TrackEngine {
       });
     } catch (e) { failed = e; }
 
-    // Pose.
-    try {
-      const p0 = performance.now();
-      const list = this.detectPoses(frame, now);
-      this.checkPoseSpeed(performance.now() - p0);
-      this.ingestPoses(list, dt, now);
-    } catch (e) { failed = e; }
     if (this.wantFaces) {
       // With the mesh following faces, the face finder only needs to look for new ones now and then.
       const busy = this.wantMesh && this.meshes.length && this.meshFrame++ % 3;
@@ -336,6 +399,13 @@ export class TrackEngine {
     if (this.wantMesh) {
       try { this.trackMeshes(frame, now); } catch (e) { failed = e; }
     }
+
+    try {
+      const { list, error } = await looking;
+      if (error) throw error;
+      this.checkPoseSpeed(this.lookMs);
+      this.ingestPoses(list, dt, now);
+    } catch (e) { failed = e; }
 
     if (failed) {
       if (!this.failures) console.warn('tracking failed on a frame', failed);
@@ -511,7 +581,7 @@ export class TrackEngine {
   // square around it out of the frame and run the face mesh on just that, so
   // small faces far from the camera still get a detailed mesh.
   trackMeshes(snap, now) {
-    if (!this.mesher) { this.loadMesh(); return; }
+    if (!this.mesher) { if (!this.switching) this.loadMesh(); return; }
     const t0 = performance.now();
     const { vw, vh } = this;
     if (!this.meshCanvas) { this.meshCanvas = makeCanvas(256, 256); this.meshCtx = this.meshCanvas.getContext('2d'); }
@@ -556,7 +626,7 @@ export class TrackEngine {
   // instead (3 across, 2 down), then merge. To keep it cheap, squares that found a face
   // recently are checked every time and one of the others is checked in turn.
   detectFaces(v, now) {
-    if (!this.faceDet) { this.loadFaces(); return; }
+    if (!this.faceDet) { if (!this.switching) this.loadFaces(); return; }
     const t0 = performance.now();
     const { vw, vh } = this;
     if (!this.faceCanvas) { this.faceCanvas = makeCanvas(); this.faceCtx = this.faceCanvas.getContext('2d'); }
@@ -648,6 +718,51 @@ export class TrackEngine {
         h.length = 0;
       }
     }
+  }
+}
+
+// A helper worker (js/track/worker.js again) running the trackers of up to 4 tiles.
+class TileHelper {
+  constructor(onBroken) {
+    this.count = 0;
+    this.waiting = new Map(); // question number -> its promise
+    this.asked = 0;
+    this.worker = new Worker(new URL('./worker.js', import.meta.url));
+    const broken = (why) => {
+      for (const w of this.waiting.values()) w.fail(new Error(why));
+      this.waiting.clear();
+      if (this.up) onBroken(why); // while still loading, load() failing is enough
+    };
+    this.worker.onmessage = ({ data }) => {
+      if (data.type === 'broken') { broken(data.reason); return; }
+      const w = this.waiting.get(data.n);
+      this.waiting.delete(data.n);
+      if (w) w.done(data.answer);
+    };
+    this.worker.onerror = (e) => broken(e.message || 'helper failed');
+  }
+
+  ask(msg, move = []) {
+    return new Promise((done, fail) => {
+      const n = ++this.asked;
+      this.waiting.set(n, { done, fail });
+      this.worker.postMessage({ ...msg, n }, move);
+    });
+  }
+
+  async load(opts, kind) {
+    const delegate = await this.ask({ type: 'tiles', opts, kind, count: this.count });
+    this.up = true;
+    return delegate;
+  }
+
+  detect(slot, frame, now) { return this.ask({ type: 'tile', slot, frame, now }, [frame]); }
+
+  close() {
+    this.up = false;
+    this.worker.terminate();
+    for (const w of this.waiting.values()) w.done([]); // nobody will answer these any more
+    this.waiting.clear();
   }
 }
 

@@ -5,6 +5,10 @@
 //
 // Messages in:  {type:'load', opts} {type:'frame', frame, now, wants} {type:'group', on} {type:'close'}
 // Messages out: {type:'loaded'} {type:'result', r} {type:'broken', reason}
+//
+// In big group mode it starts helpers: this same file again, each tracking up to 4 tiles.
+// Helper messages in: {type:'tiles', opts, kind, count, n} {type:'tile', slot, frame, now, n}
+// and out: {n, answer} or {type:'broken', reason}
 
 'use strict';
 
@@ -26,7 +30,7 @@ self.onmessage = async ({ data }) => {
   try {
     if (data.type === 'load') {
       const { TrackEngine } = await import('./engine.js');
-      const e = new TrackEngine(data.opts, broken);
+      const e = new TrackEngine({ ...data.opts, helpers: true }, broken);
       await e.load();
       engine = e;
       self.postMessage({ type: 'loaded' });
@@ -34,12 +38,20 @@ self.onmessage = async ({ data }) => {
       const { frame, now, wants } = data;
       engine.wantFaces = wants.faces;
       engine.wantMesh = wants.mesh;
-      const r = engine.process(frame, now);
+      const r = await engine.process(frame, now);
       const list = [r.mask.buffer, r.motion.buffer, r.fineMask.buffer, r.framePx.buffer, ...r.persons.map((p) => p.d.buffer)];
       frame.close();
       self.postMessage({ type: 'result', r }, list);
     } else if (data.type === 'group') {
       if (engine) await engine.setGroupMode(data.on);
+    } else if (data.type === 'tiles') {
+      const { TrackEngine } = await import('./engine.js');
+      engine = new TrackEngine(data.opts, broken);
+      self.postMessage({ n: data.n, answer: await engine.loadTiles(data.kind, data.count) });
+    } else if (data.type === 'tile') {
+      const res = engine.tiles[data.slot].lm.detectForVideo(data.frame, data.now);
+      data.frame.close();
+      self.postMessage({ n: data.n, answer: res.landmarks || [] });
     } else if (data.type === 'close') {
       if (engine) engine.close();
       self.close();

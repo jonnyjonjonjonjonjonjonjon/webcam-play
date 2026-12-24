@@ -17,6 +17,9 @@ import { filters } from './modes/filters.js';
 
 const MODES = [makeStorm('snow'), makeStorm('confetti'), balloons, bubbles, paint, statue, butterflies, slice, asteroids, pinata, party, filters];
 const HOLD_MENU = 1.2;   // seconds a hand must hover to pick a tile
+// Most canvas pixels per CSS pixel. Drops to the plain figure if this computer can't keep up.
+const SHARP_DPR = 1.6, PLAIN_DPR = 1.25;
+const SLOW_FPS = 40, SLOW_SECONDS = 4;
 const HOLD_CORNER = 1.5; // seconds to trigger a corner button
 
 class App {
@@ -34,6 +37,8 @@ class App {
     this.targets = [];
     this.last = performance.now();
     this.fps = 60;
+    this.maxDpr = SHARP_DPR;
+    this.slowFor = 0;
     this.message = '';
     this.toast = { text: '', t: 0 };
     this.homeBg = makeStorm('confetti');
@@ -48,7 +53,7 @@ class App {
   }
 
   resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr);
     this.W = Math.round(window.innerWidth * dpr);
     this.H = Math.round(window.innerHeight * dpr);
     this.dpr = dpr;
@@ -158,9 +163,24 @@ class App {
     else if (t.corner === 'next') this.nextMode();
   }
 
+  // Slow for a few seconds: draw fewer pixels from the next screen change on
+  // (resizing in the middle of a game would throw its pieces around).
+  checkDrawSpeed(dt) {
+    if (!this.tracker.ready || this.maxDpr === PLAIN_DPR) return;
+    this.slowFor = this.fps < SLOW_FPS ? this.slowFor + dt : 0;
+  }
+
+  easeOff() {
+    if (this.maxDpr === PLAIN_DPR || this.slowFor < SLOW_SECONDS) return;
+    this.maxDpr = PLAIN_DPR;
+    this.resize();
+  }
+
   setMode(m) {
     if (this.mode && this.mode !== m && this.mode.exit) this.mode.exit(this);
     this.fx.clear();
+    this.mode = null;
+    this.easeOff();
     this.mode = m;
     m.init(this);
     this.layoutTargets();
@@ -178,6 +198,7 @@ class App {
     if (this.mode && this.mode.exit) this.mode.exit(this);
     this.fx.clear();
     this.mode = null;
+    this.easeOff();
     this.layoutTargets();
     history.replaceState(null, '', location.pathname + location.search);
   }
@@ -189,6 +210,7 @@ class App {
     this.frameNo = (this.frameNo || 0) + 1;
     this.fps = this.fps * 0.95 + (1 / rawDt) * 0.05;
     this.body.engulfDt = dt;
+    this.checkDrawSpeed(Math.min(0.1, rawDt)); // a hidden tab is not a slow one
 
     this.tracker.update(now);
     this.body.layout(this.W, this.H);
@@ -250,6 +272,7 @@ class App {
       ctx.save();
       ctx.translate(body.ox + body.dw, body.oy);
       ctx.scale(-1, 1);
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(v, 0, 0, body.dw, body.dh);
       ctx.restore();
       ctx.fillStyle = `rgba(8,6,30,${scene.videoDim ?? 0.45})`;
@@ -436,7 +459,7 @@ class App {
     ctx.fillStyle = '#fff';
     ctx.textAlign = 'left';
     const t = this.tracker;
-    ctx.fillText(`fps ${this.fps.toFixed(0)}  tracking ${t.trackFps.toFixed(0)}  model ${t.poseModel || "-"} ${t.group ? "group " : ""}tiles ${t.grid || "-"} ${t.constructor.delegate || ""} ${(t.poseMs || 0).toFixed(0)}ms  people ${this.body.peopleCount}/${t.numPoses}  ${t.status}`, 10, H - 14);
+    ctx.fillText(`camera ${t.video.videoWidth}x${t.video.videoHeight}  screen ${this.W}x${this.H}  fps ${this.fps.toFixed(0)}  tracking ${t.trackFps.toFixed(0)}  model ${t.poseModel || "-"} ${t.group ? "group " : ""}tiles ${t.grid || "-"} ${t.constructor.delegate || ""} ${(t.poseMs || 0).toFixed(0)}ms  people ${this.body.peopleCount}/${t.numPoses}  ${t.status}`, 10, H - 14);
     ctx.restore();
   }
 }

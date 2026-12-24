@@ -80,6 +80,7 @@ export function drawVideo(ctx, app) {
   ctx.save();
   ctx.translate(body.ox + body.dw, body.oy);
   ctx.scale(-1, 1);
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(tracker.video, 0, 0, body.dw, body.dh);
   ctx.restore();
 }

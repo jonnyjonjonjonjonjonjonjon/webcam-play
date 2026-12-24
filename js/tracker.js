@@ -108,7 +108,8 @@ export class Tracker {
     try {
       set('Asking for the camera…');
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+        // Full HD where the camera has it; a lesser camera gives its nearest size.
+        video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 }, facingMode: 'user' },
         audio: false,
       });
       this.video.srcObject = stream;

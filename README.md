@@ -71,7 +71,8 @@ Party keys: **← →** change scene · **S** change style in Levels and wavefor
 
 Keyboard shortcuts: **H** home · **1–9, 0** pick a game · **P** party visuals · **C** filters · **Space** shockwave ·
 **F** full screen · **M** sound on/off · **V** camera view (video, glowing
-silhouette, or dark) · **D** debug overlay. Clicking the screen also makes a
+silhouette, or dark) · **B** picture clean-up (brightness, noise, sharpness) on/off ·
+**D** debug overlay. Clicking the screen also makes a
 shockwave. There's a "play with the mouse" option if there's no camera.
 
 The camera picture never leaves the computer: all the tracking runs inside the browser.

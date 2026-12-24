@@ -30,7 +30,7 @@ export const filters = {
   },
 
   // Dim the camera picture behind the picker; filters choose their own.
-  get videoDim() { return this.cur ? this.cur.videoDim ?? 0 : 0.45; },
+  get videoDim() { return this.cur ? this.cur.videoDim ?? 0 : 0.22; },
 
   menu() { return this.cur ? null : this.list; },
   menuHint(app) {

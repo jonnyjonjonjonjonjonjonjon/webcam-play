@@ -9,6 +9,8 @@
 // Everything is stored in *mirrored* space, so it lines up with the mirrored
 // video the players see.
 
+import { Picture } from './picture.js';
+
 const KEY_POINTS = [0, 11, 12, 13, 14, 15, 16, 19, 20, 23, 24, 25, 26, 27, 28]; // nose, shoulders, elbows, wrists, hands, hips, knees, ankles
 const LIMB_POINTS = new Set([13, 14, 15, 16, 19, 20, 25, 26, 27, 28]); // parts that swing and hit things
 const QS = new URLSearchParams(location.search);
@@ -40,7 +42,9 @@ export class Tracker {
     this.clearResults();
     this.wantFaces = false;  // set by face filters, see engine.js
     this.wantMesh = false;
-    this.snap = null;        // the frame the face meshes were measured on
+    this.snap = null;        // the (cleaned-up) picture the face meshes were measured on
+    this.nextSnap = null;    // ...and the one being measured now
+    this.picture = new Picture(this.video);
     this.meshReady = false;
 
     this.lastVideoTime = -1;
@@ -182,7 +186,7 @@ export class Tracker {
     const engine = {
       kind: 'worker',
       track: async (now) => {
-        const frame = await createImageBitmap(this.video);
+        const [frame] = await Promise.all([createImageBitmap(this.video), this.takeSnap()]);
         if (this.engine !== engine) { frame.close(); return; }
         worker.postMessage({ type: 'frame', frame, now, wants: { faces: this.wantFaces, mesh: this.wantMesh } }, [frame]);
       },
@@ -191,9 +195,9 @@ export class Tracker {
     };
     this.engine = engine;
     worker.onmessage = ({ data }) => {
-      if (this.engine !== engine) { if (data.snap) data.snap.close(); return; }
+      if (this.engine !== engine) return;
       if (data.type === 'loaded') this.engineLoaded();
-      else if (data.type === 'result') this.takeResult(data.r, data.snap);
+      else if (data.type === 'result') this.takeResult(data.r);
       else if (data.type === 'broken') this.engineBroken(data.reason);
     };
     worker.onerror = (e) => { if (this.engine === engine) this.engineBroken(e.message || 'worker failed'); };
@@ -210,9 +214,8 @@ export class Tracker {
       engine.group = (on) => e.setGroupMode(on);
       engine.track = async (now) => {
         e.wantFaces = this.wantFaces; e.wantMesh = this.wantMesh;
-        const snap = this.wantMesh ? await createImageBitmap(this.video) : null;
-        if (this.engine !== engine) { if (snap) snap.close(); return; }
-        this.takeResult(e.process(snap || this.video, now), snap);
+        this.takeSnap();
+        this.takeResult(e.process(this.video, now));
       };
       await e.load();
       if (this.engine === engine) this.engineLoaded();
@@ -249,11 +252,20 @@ export class Tracker {
     this.startEngine();
   }
 
-  takeResult(r, snap) {
+  // Face swap paints faces onto the very picture they were measured on, so nothing
+  // lags behind. Keep a copy of it until the answer comes back.
+  async takeSnap() {
+    if (!this.wantMesh) return;
+    const snap = await createImageBitmap(this.picture.source());
+    if (this.nextSnap) this.nextSnap.close();
+    this.nextSnap = snap;
+  }
+
+  takeResult(r) {
     this.busy = false;
     this.waited = 0;
     this.answered = true;
-    if (!this.cameraOn) { if (snap) snap.close(); return; } // a late answer after the camera went
+    if (!this.cameraOn) return; // a late answer after the camera went
     this.gw = r.gw; this.gh = r.gh;
     this.mask = r.mask; this.motion = r.motion;
     this.fineMask = r.fineMask; this.framePx = r.framePx;
@@ -262,10 +274,12 @@ export class Tracker {
     this.claps.push(...r.claps);
     this.faces = r.faces;
     this.meshes = r.meshes;
-    if (snap) {
+    if (this.nextSnap) {
       if (this.snap) this.snap.close();
-      this.snap = snap;
+      this.snap = this.nextSnap;
+      this.nextSnap = null;
     }
+    this.picture.measure(r.framePx, r.now, r.mask, r.gw);
     this.nextId = r.nextId;
     Object.assign(this, { poseModel: r.info.poseModel, grid: r.info.grid, numPoses: r.info.numPoses, poseMs: r.info.poseMs, delegate: r.info.delegate, meshReady: r.info.meshReady, trackCost: r.info.cost });
     if (this.lastResult) this.trackFps = this.trackFps * 0.9 + (1000 / Math.max(1, r.now - this.lastResult)) * 0.1;

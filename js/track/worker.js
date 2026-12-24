@@ -4,7 +4,7 @@
 // code with importScripts, which module workers don't have.
 //
 // Messages in:  {type:'load', opts} {type:'frame', frame, now, wants} {type:'group', on} {type:'close'}
-// Messages out: {type:'loaded'} {type:'result', r, snap} {type:'broken', reason}
+// Messages out: {type:'loaded'} {type:'result', r} {type:'broken', reason}
 
 'use strict';
 
@@ -36,9 +36,8 @@ self.onmessage = async ({ data }) => {
       engine.wantMesh = wants.mesh;
       const r = engine.process(frame, now);
       const list = [r.mask.buffer, r.motion.buffer, r.fineMask.buffer, r.framePx.buffer, ...r.persons.map((p) => p.d.buffer)];
-      // Face swap draws the very frame the faces were measured on: hand it back.
-      if (wants.mesh) list.push(frame); else frame.close();
-      self.postMessage({ type: 'result', r, snap: wants.mesh ? frame : null }, list);
+      frame.close();
+      self.postMessage({ type: 'result', r }, list);
     } else if (data.type === 'group') {
       if (engine) await engine.setGroupMode(data.on);
     } else if (data.type === 'close') {

@@ -24,7 +24,7 @@ export const butterflies = {
   icon: '🦋',
   color: '#06d6a0',
   hint: 'Stand very still and the butterflies will land on you!',
-  videoDim: 0.3,
+  videoDim: 0.15,
 
   init(app) {
     this.app = app;

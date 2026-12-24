@@ -137,6 +137,7 @@ class App {
       else if (k === ' ') { e.preventDefault(); this.fx.shockwave(this.W / 2, this.H / 2); }
       else if (k === 'm') { this.sfx.muted = !this.sfx.muted; this.say(this.sfx.muted ? 'Sound off' : 'Sound on'); }
       else if (k === 'v') { this.view = { video: 'silhouette', silhouette: 'dark', dark: 'video' }[this.view]; this.say('View: ' + this.view); }
+      else if (k === 'b') { const p = this.tracker.picture; p.auto = !p.auto; this.say(p.auto ? 'Picture clean-up on' : 'Picture clean-up off'); }
       else if (k === 'd') this.debug = !this.debug;
       else if (k === 'g' && this.tracker.ready) {
         this.say(!this.tracker.group ? 'Big group mode: finding up to 8 people…' : 'Normal mode');
@@ -302,9 +303,9 @@ class App {
       ctx.translate(body.ox + body.dw, body.oy);
       ctx.scale(-1, 1);
       ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(v, 0, 0, body.dw, body.dh);
+      ctx.drawImage(tracker.picture.source(), 0, 0, body.dw, body.dh);
       ctx.restore();
-      ctx.fillStyle = `rgba(8,6,30,${scene.videoDim ?? 0.45})`;
+      ctx.fillStyle = `rgba(8,6,30,${scene.videoDim ?? 0.22})`;
       ctx.fillRect(0, 0, W, H);
     }
     if ((this.view === 'silhouette' || this.debug) && tracker.ready) this.drawSilhouette();
@@ -488,7 +489,9 @@ class App {
     ctx.fillStyle = '#fff';
     ctx.textAlign = 'left';
     const t = this.tracker;
-    ctx.fillText(`camera ${t.video.videoWidth}x${t.video.videoHeight}  screen ${this.W}x${this.H}  fps ${this.fps.toFixed(0)}  tracking ${t.trackFps.toFixed(0)}  model ${t.poseModel || "-"} ${t.group ? "group " : ""}tiles ${t.grid || "-"} ${t.delegate || ""} ${t.engine ? t.engine.kind : ""} ${(t.poseMs || 0).toFixed(0)}ms  people ${this.body.peopleCount}/${t.numPoses}  ${t.status}`, 10, H - 14);
+    ctx.fillText(`camera ${t.video.videoWidth}x${t.video.videoHeight}  screen ${this.W}x${this.H}  light ${(t.picture.light * 100).toFixed(0)}% ${t.picture.auto ? `x${t.picture.gain.toFixed(2)} g${t.picture.gamma.toFixed(2)}${t.picture.broken ? ' plain' : ''}` : 'plain'}  fps ${this.fps.toFixed(0)}  tracking ${t.trackFps.toFixed(0)}  model ${t.poseModel || "-"} ${t.group ? "group " : ""}tiles ${t.grid || "-"} ${t.delegate || ""} ${t.engine ? t.engine.kind : ""} ${(t.poseMs || 0).toFixed(0)}ms  people ${this.body.peopleCount}/${t.numPoses}  ${t.status}`, 10, H - 14);
+    const trouble = [t.restarts && `tracking restarted ${t.restarts}x (${t.lastBreak})`, this.lastError].filter(Boolean).join('  ');
+    if (trouble) { ctx.fillStyle = '#ff8fab'; ctx.fillText(trouble.slice(0, 160), 10, H - 14 - H * 0.03); }
     ctx.restore();
   }
 }

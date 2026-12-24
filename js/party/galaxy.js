@@ -1,6 +1,8 @@
 // Galaxy swirl: a spiral of stars that bursts outwards on each bass hit and
 // twinkles with the high notes.
 
+import { shade } from './shade.js';
+
 export function makeGalaxy() {
   return {
     id: 'galaxy',
@@ -50,7 +52,8 @@ export function makeGalaxy() {
         const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r * tilt + s.z * R;
         const tw = 0.55 + 0.45 * Math.sin(this.t * (4 + m.high * 14) + s.tw) * Math.min(1, m.high * 1.5 + 0.2);
         const size = s.s * unit * (1 + this.burst * 0.6);
-        ctx.fillStyle = `hsla(${(s.hue + this.t * 10) % 360},90%,${60 + tw * 25}%,${0.35 + tw * 0.6})`;
+        ctx.fillStyle = shade((s.hue + this.t * 10) % 360, 90, 60 + tw * 25);
+        ctx.globalAlpha = 0.35 + tw * 0.6;
         ctx.fillRect(x - size, y - size, size * 2, size * 2);
       }
       ctx.restore();

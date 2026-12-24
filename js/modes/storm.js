@@ -194,17 +194,17 @@ export function makeStorm(kind) {
           ctx.drawImage(s, p.x - d / 2, p.y - d / 2, d, d);
         }
       } else {
+        const at = ctx.getTransform(), z = at.a; // the canvas may be scaled
         for (const p of this.p) {
           ctx.globalAlpha = p.alpha;
           ctx.fillStyle = p.color;
           const flat = p.state === SETTLED;
           const w = p.r * 1.8, h = p.r * (flat ? 0.6 : 1.1 * Math.abs(Math.cos(p.rot * 1.3)) + 0.2);
-          ctx.save();
-          ctx.translate(p.x, p.y);
-          ctx.rotate(flat ? p.phase * 0.2 - 0.6 : p.rot);
+          const a = flat ? p.phase * 0.2 - 0.6 : p.rot, c = Math.cos(a) * z, s2 = Math.sin(a) * z;
+          ctx.setTransform(c, s2, -s2, c, p.x * z, p.y * z);
           ctx.fillRect(-w / 2, -h / 2, w, h);
-          ctx.restore();
         }
+        ctx.setTransform(at);
       }
       ctx.globalAlpha = 1;
     },

@@ -76,6 +76,7 @@ silhouette, or dark) · **B** picture clean-up (brightness, noise, sharpness) on
 shockwave. There's a "play with the mouse" option if there's no camera.
 
 The camera picture never leaves the computer: all the tracking runs inside the browser.
+After playing once online, the app also works without the internet.
 
 ### On the TV
 
@@ -94,11 +95,18 @@ on the players (not a bright window behind them) helps tracking a lot.
 Plain HTML + JavaScript, no build step. Open `index.html` through any static
 web server (`python3 -m http.server`) and go to `http://localhost:8000`.
 
-- `js/tracker.js`: camera, MediaPipe selfie segmentation (the body mask used as a
-  collider) and pose landmarker (hands, limb speed, clap detection). `Body` maps
-  it to screen pixels and offers `sample`, `collide`, `velocityAt`, `motionAt`.
-  Hit strength comes from how fast the body edge moved plus nearby limb speed.
-- `js/main.js`: app shell, home menu, hand-hover buttons, main loop.
+- `js/tracker.js`: the camera (reopens it by itself if it is unplugged, busy or stuck) and
+  the latest tracking results. `Body` maps them to screen pixels and offers `sample`,
+  `collide`, `velocityAt`, `motionAt`. Hit strength comes from how fast the body edge
+  moved plus nearby limb speed.
+- `js/track/engine.js`: the tracking itself: MediaPipe selfie segmentation (the body mask
+  used as a collider), pose landmarker (hands, limb speed, clap detection) and faces. It
+  runs in a background worker (`js/track/worker.js`) so drawing never waits for it, and is
+  restarted if it crashes or hangs, falling back to running on the page.
+- `sw.js`: keeps a copy of the app on the computer, so it opens fast and works offline.
+  If a file in `models`, `vendor` or `fonts` changes, raise the number in `BIG` there.
+- `js/main.js`: app shell, home menu, hand-hover buttons, main loop. Lowers the drawing
+  sharpness by itself on a slow computer, and goes back to the menu if a game crashes.
 - `js/fx.js`: spark bursts and clap shockwaves (`fx.push(obj)` applies them).
 - `js/beat.js`: music listening, shared by any music mode. `getMusic(app)` gives
   one `Music` instance: `start()` opens the microphone (or the demo beat),
@@ -120,5 +128,5 @@ web server (`python3 -m http.server`) and go to `http://localhost:8000`.
 
 URL options: `#snow`, `#confetti`, `#balloons`, `#bubbles`, `#paint`, `#statue`,
 `#butterflies`, `#slice`, `#asteroids`, `#pinata`, `#party` open a game
-directly; `?pose=lite` or `?pose=full` picks the body-tracking model (normally automatic); `?group` starts in big group mode (also the **G** key: the view is split into tiles to find up to 8 people, and a slow computer uses fewer tiles); `?people=6` sets the most people tracked; `?cpu` forces CPU tracking for testing; `?demo` uses the demo beat instead of the microphone; `?cycle=30` changes party scene every 30 s; `?autostart` skips the start screen; `?mouse` skips the camera;
+directly; `?pose=lite` or `?pose=full` picks the body-tracking model (normally automatic); `?group` starts in big group mode (also the **G** key: the view is split into tiles to find up to 8 people, and a slow computer uses fewer tiles); `?people=6` sets the most people tracked; `?cpu` forces CPU tracking for testing; `?noworker` tracks on the page instead of in the background; `?sw` turns on the offline copy on localhost; `?demo` uses the demo beat instead of the microphone; `?cycle=30` changes party scene every 30 s; `?autostart` skips the start screen; `?mouse` skips the camera;
 `?nofs` skips full screen.

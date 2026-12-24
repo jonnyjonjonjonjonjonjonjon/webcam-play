@@ -203,3 +203,6 @@ export function emojiSprite(ch, px = 128, filter = '') {
   spriteCache.set(key, c);
   return c;
 }
+
+// Forget them all (after the graphics chip was reset, they are blank).
+export function clearSprites() { spriteCache.clear(); }

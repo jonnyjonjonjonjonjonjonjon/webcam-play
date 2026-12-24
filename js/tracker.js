@@ -42,12 +42,14 @@ export class Tracker {
     this.clearResults();
     this.wantFaces = false;  // set by face filters, see engine.js
     this.wantMesh = false;
-    this.snap = null;        // the (cleaned-up) picture the face meshes were measured on
+    this.wantSnap = false;   // keep the exact picture each result was measured on
+    this.snap = null;        // the (cleaned-up, unmirrored) picture the latest results were measured on
     this.nextSnap = null;    // ...and the one being measured now
     this.picture = new Picture(this.video);
     this.meshReady = false;
 
-    this.lastVideoTime = -1;
+    this.frameId = 0;        // changes when the camera delivers a new picture
+    this.trackedFrame = -1;
     this.lastResult = 0;
     this.trackFps = 0;
     this.poseMs = 0;
@@ -134,7 +136,7 @@ export class Tracker {
       this.error = null;
       this.stalled = 0;
       this.retryGap = 1;
-      this.lastVideoTime = -1;
+      this.opens = (this.opens || 0) + 1;
       this.setStatus(this.engineReady ? 'ready' : 'Waking up the magic…');
       if (this.engineReady) this.ready = true;
     } catch (err) {
@@ -214,7 +216,8 @@ export class Tracker {
       engine.group = (on) => e.setGroupMode(on);
       engine.track = async (now) => {
         e.wantFaces = this.wantFaces; e.wantMesh = this.wantMesh;
-        this.takeSnap();
+        await this.takeSnap();
+        if (this.engine !== engine) return;
         this.takeResult(e.process(this.video, now));
       };
       await e.load();
@@ -252,10 +255,10 @@ export class Tracker {
     this.startEngine();
   }
 
-  // Face swap paints faces onto the very picture they were measured on, so nothing
-  // lags behind. Keep a copy of it until the answer comes back.
+  // Face swap and Magic places cut people out of the very picture they were measured
+  // on, so nothing lags behind. Keep a copy of it until the answer comes back.
   async takeSnap() {
-    if (!this.wantMesh) return;
+    if (!this.wantSnap) return;
     const snap = await createImageBitmap(this.picture.source());
     if (this.nextSnap) this.nextSnap.close();
     this.nextSnap = snap;
@@ -301,8 +304,11 @@ export class Tracker {
     if (!this.cameraOn) {
       if (!this.opening && (this.retryIn -= dt) <= 0) this.openCamera();
     } else {
-      this.stalled = this.video.currentTime === this.seenTime ? this.stalled + dt : 0;
-      this.seenTime = this.video.currentTime;
+      // Count real pictures: the video's own clock keeps running even when none arrive.
+      const q = this.video.getVideoPlaybackQuality && this.video.getVideoPlaybackQuality();
+      const id = this.opens * 1e9 + (q ? q.totalVideoFrames : this.video.currentTime);
+      this.stalled = id === this.frameId ? this.stalled + dt : 0;
+      this.frameId = this.picture.frameId = id;
       if (this.stalled > CAMERA_STALL) { this.stalled = 0; this.cameraLost('Camera stopped, trying to get it back…'); return; }
     }
     if (!this.engine) return;
@@ -317,10 +323,10 @@ export class Tracker {
     if ((this.healthy += dt) > HEALTHY_AFTER) this.crashes = 0;
 
     const v = this.video;
-    if (v.readyState < 2 || !v.videoWidth || v.currentTime === this.lastVideoTime) return;
+    if (v.readyState < 2 || !v.videoWidth || this.frameId === this.trackedFrame) return;
     // On the page itself, leave a little time between runs so drawing stays smooth.
     if (this.engine.kind === 'page' && now - this.lastResult < this.trackCost * 1.4) return;
-    this.lastVideoTime = v.currentTime;
+    this.trackedFrame = this.frameId;
     this.busy = true;
     this.waited = 0;
     const engine = this.engine;

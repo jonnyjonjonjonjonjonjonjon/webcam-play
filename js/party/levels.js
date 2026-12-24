@@ -146,10 +146,14 @@ export function makeLevels() {
         gr.addColorStop(0, `hsla(${L.hue},100%,${55 + L.v * 15}%,0.85)`);
         gr.addColorStop(1, `hsla(${L.hue},90%,18%,0.9)`);
         ctx.fillStyle = gr;
-        ctx.shadowColor = `hsl(${L.hue},100%,60%)`;
-        ctx.shadowBlur = H * 0.02 * (0.3 + L.v);
         ctx.fill();
-        ctx.shadowBlur = 0;
+        // glowing crest: soft wide lines (a real blur this wide is very slow)
+        ctx.lineJoin = 'round';
+        for (const k of [1, 0.45, 0.12]) {
+          ctx.strokeStyle = `hsla(${L.hue},100%,${70 - k * 15}%,${0.16 + (1 - k) * 0.3})`;
+          ctx.lineWidth = H * 0.035 * (0.3 + L.v) * k;
+          ctx.stroke();
+        }
       }
     },
   };

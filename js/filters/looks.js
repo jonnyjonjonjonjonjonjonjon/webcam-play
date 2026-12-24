@@ -3,6 +3,9 @@
 
 import { drawVideo, smallVideo, maskCanvas, say, ellipse, EMOJI_FONT } from './util.js';
 import { rand, pick } from '../fx.js';
+import { emojiSprite } from '../modes/hitkit.js';
+
+const CLEAR = 1280; // width of the picture copy for looks that show it large
 
 // ---------------------------------------------------------------------------
 // Heat camera: people glow hot, the room is cold. Uses the tracker's own
@@ -46,7 +49,13 @@ export function makeHeat() {
       const px = t.framePx;
       if (!t.ready || !px) return;
       const cw = t.frameW, ch = t.frameH, gw = t.gw;
-      if (this.c.width !== cw || this.c.height !== ch) { this.c.width = cw; this.c.height = ch; this.img = this.g.createImageData(cw, ch); }
+      if (this.c.width !== cw || this.c.height !== ch) { this.c.width = cw; this.c.height = ch; this.img = this.g.createImageData(cw, ch); this.seen = null; }
+      if (this.seen !== px || this.seenPal !== this.pal) { this.seen = px; this.seenPal = this.pal; this.paint(t); }
+      this.show(ctx, app);
+    },
+    // Colour in the picture: only when tracking has a new frame.
+    paint(t) {
+      const px = t.framePx, cw = t.frameW, ch = t.frameH, gw = t.gw;
       const d = this.img.data, m = t.mask, mo = t.motion;
       const pal = this.pal ? RAINBOW : IRON;
       const time = performance.now() / 1000;
@@ -68,6 +77,9 @@ export function makeHeat() {
         }
       }
       this.g.putImageData(this.img, 0, 0);
+    },
+    show(ctx, app) {
+      const pal = this.pal ? RAINBOW : IRON;
       const b = app.body;
       ctx.save();
       ctx.imageSmoothingEnabled = true;
@@ -128,7 +140,12 @@ export function makeComic() {
     },
     draw(ctx, app) {
       if (!app.tracker.cameraOn) return;
-      const s = smallVideo(app, 400);
+      const s = smallVideo(app, 400, true);
+      if (this.seen !== s.time || !this.img) { this.seen = s.time; this.paint(s); }
+      this.show(ctx, app);
+    },
+    // Ink and colour the picture: only when the camera has a new frame.
+    paint(s) {
       const w = s.canvas.width, h = s.canvas.height;
       const src = s.ctx.getImageData(0, 0, w, h).data;
       if (this.c.width !== w || this.c.height !== h) { this.c.width = w; this.c.height = h; this.img = this.g.createImageData(w, h); this.lum = new Float32Array(w * h); }
@@ -151,6 +168,8 @@ export function makeComic() {
         d[o] = q4(r); d[o + 1] = q4(g); d[o + 2] = q4(b); d[o + 3] = 255;
       }
       this.g.putImageData(this.img, 0, 0);
+    },
+    show(ctx, app) {
       const bo = app.body;
       ctx.save();
       ctx.imageSmoothingEnabled = true;
@@ -233,7 +252,7 @@ export function makeKaleido() {
     draw(ctx, app) {
       if (!app.tracker.cameraOn) return;
       const { W, H, body } = app;
-      const s = smallVideo(app, 640);
+      const s = smallVideo(app, CLEAR);
       const cx = W / 2, cy = H / 2, R = Math.hypot(W, H) / 2 + 2;
       const n = this.n, wedge = (Math.PI * 2) / n;
       ctx.save();
@@ -323,7 +342,7 @@ export function makeBackdrop() {
   return {
     id: 'backdrop', title: 'Magic places', icon: '🏝️', color: '#2ec4b6',
     hint: 'You\'re in space! Clap, or pick a place at the bottom.',
-    videoDim: 1,
+    videoDim: 1, snap: true,
     styles: PLACES.map((p) => ({ label: p.short, icon: p.emoji })),
     styleIndex() { return this.place; },
     setStyle(i) { this.place = i; this.flash = 1; this.setup(); },
@@ -379,16 +398,24 @@ export function makeBackdrop() {
       // things behind the people
       for (const o of this.things) drawThing(ctx, o, t, false);
       // the people, cut out with the body mask
-      if (app.tracker.ready) {
-        const s = smallVideo(app, 640);
+      const snap = app.tracker.snap;
+      if (app.tracker.cameraOn && snap) {
         const c = this.cut, g = this.cutCtx;
-        if (c.width !== s.canvas.width || c.height !== s.canvas.height) { c.width = s.canvas.width; c.height = s.canvas.height; }
-        g.globalCompositeOperation = 'source-over';
-        g.clearRect(0, 0, c.width, c.height);
-        g.drawImage(s.canvas, 0, 0);
-        g.globalCompositeOperation = 'destination-in';
-        g.imageSmoothingEnabled = true;
-        g.drawImage(maskCanvas(app, 0.35, 0.75), 0, 0, c.width, c.height);
+        const w = Math.min(CLEAR, snap.width), h = Math.round(w * snap.height / snap.width);
+        if (c.width !== w || c.height !== h) { c.width = w; c.height = h; this.cutSnap = null; }
+        if (this.cutSnap !== snap) { // the mask belongs to exactly this picture
+          this.cutSnap = snap;
+          g.globalCompositeOperation = 'source-over';
+          g.imageSmoothingEnabled = true;
+          g.clearRect(0, 0, w, h);
+          g.save();
+          g.translate(w, 0);
+          g.scale(-1, 1);
+          g.drawImage(snap, 0, 0, w, h);
+          g.restore();
+          g.globalCompositeOperation = 'destination-in';
+          g.drawImage(maskCanvas(app, 0.35, 0.75), 0, 0, w, h);
+        }
         const b = app.body;
         ctx.drawImage(c, b.ox, b.oy, b.dw, b.dh);
       }
@@ -477,10 +504,8 @@ function drawThing(ctx, o, t, front) {
     ctx.save();
     ctx.translate(o.x, o.y + Math.sin(t * 2 + o.ph) * o.s * 0.1);
     if (o.vx > 0 && o.kind !== 'float') ctx.scale(-1, 1); // emoji face left; flip to face the way they swim
-    ctx.font = `${o.s}px ${EMOJI_FONT}`;
-    ctx.fillStyle = '#fff';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(o.e, 0, 0);
+    const s = o.s / 0.82; // emojiSprite draws the emoji at 82% of its square
+    ctx.drawImage(emojiSprite(o.e, 256), -s / 2, -s * 0.54, s, s);
     ctx.restore();
   }
 }

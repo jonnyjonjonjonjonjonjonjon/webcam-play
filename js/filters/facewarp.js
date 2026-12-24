@@ -33,9 +33,10 @@ void main() {
 export class FaceWarp {
   constructor() {
     this.canvas = document.createElement('canvas');
-    const gl = this.canvas.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: true });
+    const gl = this.canvas.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: true, preserveDrawingBuffer: true });
     this.gl = gl;
     if (!gl) return;
+    this.canvas.addEventListener('webglcontextlost', () => { this.lost = true; });
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
     const prog = gl.createProgram();
     gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS));

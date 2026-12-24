@@ -62,6 +62,7 @@ export class Picture {
     this.hist = new Uint32Array(256);
     this.histPeople = new Uint32Array(256);
     this.measured = 0;
+    this.frameId = 0;         // set by the tracker: changes with each new camera picture
     this.frameTime = -1;
     this.gl = null;
     this.broken = false;
@@ -97,9 +98,9 @@ export class Picture {
     const v = this.video;
     if (!this.auto || this.broken || !v.videoWidth || v.readyState < 2) return v;
     if (!this.gl && !this.setup()) return v;
-    if (v.currentTime !== this.frameTime || this.w !== v.videoWidth || this.h !== v.videoHeight) {
+    if (this.frameId !== this.frameTime || this.w !== v.videoWidth || this.h !== v.videoHeight) {
       try { this.render(v); } catch (e) { console.warn('picture clean-up failed', e); this.broken = true; return v; }
-      this.frameTime = v.currentTime;
+      this.frameTime = this.frameId;
     }
     return this.gl.isContextLost() ? v : this.canvas;
   }

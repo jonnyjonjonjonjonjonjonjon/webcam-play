@@ -87,14 +87,19 @@ function bone(ctx, a, b, w) {
   }
 }
 
+// Drawn twice: a wide faint blue copy first makes the glow (a blur on every bone is slow).
 function drawSkeleton(ctx, p, t) {
-  const P = p.pts, s = sizeOf(P), w = s * 0.07;
+  if (!p.pts) return;
+  bones(ctx, p, t, true);
+  bones(ctx, p, t, false);
+}
+
+function bones(ctx, p, t, glow) {
+  const P = p.pts, s = sizeOf(P), w = s * (glow ? 0.12 : 0.07);
   ctx.save();
   ctx.lineCap = 'round';
-  ctx.strokeStyle = '#f4f9ff';
-  ctx.fillStyle = '#f4f9ff';
-  ctx.shadowColor = 'rgba(120,220,255,0.9)';
-  ctx.shadowBlur = w * 1.2;
+  if (glow) ctx.globalAlpha = 0.35;
+  ctx.strokeStyle = ctx.fillStyle = glow ? '#78dcff' : '#f4f9ff';
   const sh = ok(P[11], P[12]) ? mid(P[11], P[12]) : null;
   const hip = ok(P[23], P[24]) ? mid(P[23], P[24]) : null;
   // Limbs
@@ -142,14 +147,14 @@ function drawSkeleton(ctx, p, t) {
     ctx.save();
     ctx.translate(f.cx, f.cy);
     ctx.rotate(f.angle);
-    const r = Math.max(f.size * 0.5, s * 0.3);
+    const r = Math.max(f.size * 0.5, s * 0.3) * (glow ? 1.06 : 1);
     ctx.beginPath();
     ctx.ellipse(0, -r * 0.15, r * 0.95, r * 1.0, 0, Math.PI * 0.95, Math.PI * 2.05);
     ctx.lineTo(r * 0.55, r * 0.75);
     ctx.lineTo(-r * 0.55, r * 0.75);
     ctx.closePath();
     ctx.fill();
-    ctx.shadowBlur = 0;
+    if (glow) { ctx.restore(); ctx.restore(); return; }
     ctx.fillStyle = '#08131f';
     const jaw = Math.sin(t * 6) * 0.04 * r;
     for (const side of [-1, 1]) { ellipse(ctx, side * r * 0.36, -r * 0.12, r * 0.24, r * 0.27); ctx.fill(); }
@@ -183,6 +188,7 @@ function bolt(ctx, q, r, t) {
 }
 
 function drawRobot(ctx, p, t) {
+  if (!p.pts) return;
   const P = p.pts, s = sizeOf(P), w = s * 0.16;
   ctx.save();
   ctx.lineCap = 'round';

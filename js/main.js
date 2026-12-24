@@ -14,18 +14,21 @@ import { asteroids } from './modes/asteroids.js';
 import { pinata } from './modes/pinata.js';
 import { party } from './modes/party.js';
 import { filters } from './modes/filters.js';
+import { emojiSprite, clearSprites } from './modes/hitkit.js';
 
 const MODES = [makeStorm('snow'), makeStorm('confetti'), balloons, bubbles, paint, statue, butterflies, slice, asteroids, pinata, party, filters];
 const HOLD_MENU = 1.2;   // seconds a hand must hover to pick a tile
-// Most canvas pixels per CSS pixel. Drops to the plain figure if this computer can't keep up.
-const SHARP_DPR = 1.6, PLAIN_DPR = 1.25;
-const SLOW_FPS = 40, SLOW_SECONDS = 4;
+// Canvas pixels per CSS pixel, sharpest first. Drops down the list if this computer
+// can't keep up. Games never notice: they always work in the sharpest size (W x H)
+// and the canvas scales what they draw.
+const SHARPNESS = [1.6, 1.25, 1];
+const SLOW_FPS = 45, SLOW_SECONDS = 3, JUDGE_SECONDS = 3;
 const HOLD_CORNER = 1.5; // seconds to trigger a corner button
 
 class App {
   constructor() {
     this.canvas = document.getElementById('stage');
-    this.ctx = this.canvas.getContext('2d');
+    this.ctx = this.canvas.getContext('2d', { alpha: false }); // nothing shows through: cheaper to put on screen
     this.tracker = new Tracker();
     this.body = new Body(this.tracker);
     this.sfx = new Sfx();
@@ -37,9 +40,12 @@ class App {
     this.targets = [];
     this.last = performance.now();
     this.fps = 60;
-    this.maxDpr = SHARP_DPR;
+    this.sharp = 0;            // place in SHARPNESS
+    this.res = 1;              // canvas pixels per game pixel
     this.slowFor = 0;
-    this.message = '';
+    this.trial = null;         // checking whether the last drop in sharpness helped
+    this.badFrames = 0;
+    this.lastError = '';
     this.toast = { text: '', t: 0 };
     this.homeBg = makeStorm('confetti');
     this.silCanvas = document.createElement('canvas');
@@ -47,22 +53,46 @@ class App {
 
     this.resize();
     window.addEventListener('resize', () => this.resize());
+    // The graphics chip was reset (sleep, driver restart): every drawing kept in memory
+    // is blank now, so start the current game afresh.
+    this.canvas.addEventListener('contextrestored', () => {
+      clearSprites();
+      this.headKey = '';
+      this.homeBg.init(this);
+      if (this.mode) this.setMode(this.mode);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) return;
+      if (this.sfx.ctx) this.sfx.unlock(); // sound can stay paused after sleep
+      if (this.started) this.keepAwake();
+    });
     this.bindInput();
     this.homeBg.init(this);
-    requestAnimationFrame((t) => this.frame(t));
+    requestAnimationFrame((t) => this.loop(t));
   }
 
   resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr);
+    const dpr = Math.min(window.devicePixelRatio || 1, SHARPNESS[0]);
     this.W = Math.round(window.innerWidth * dpr);
     this.H = Math.round(window.innerHeight * dpr);
     this.dpr = dpr;
-    this.canvas.width = this.W;
-    this.canvas.height = this.H;
+    this.sizeCanvas();
     this.body.layout(this.W, this.H);
     if (this.mode && this.mode.resize) this.mode.resize(this.W, this.H);
     if (this.homeBg.p) this.homeBg.resize(this.W, this.H);
     this.layoutTargets();
+  }
+
+  sizeCanvas() {
+    this.res = Math.min(1, SHARPNESS[this.sharp] / this.dpr);
+    this.canvas.width = Math.round(this.W * this.res);
+    this.canvas.height = Math.round(this.H * this.res);
+  }
+
+  // The laptop must not dim or sleep while people play without touching it.
+  async keepAwake() {
+    this.started = true;
+    try { this.awake = await navigator.wakeLock.request('screen'); } catch (_) { /* not supported, or on low battery */ }
   }
 
   layoutTargets() {
@@ -164,24 +194,34 @@ class App {
     else if (t.corner === 'next') this.nextMode();
   }
 
-  // Slow for a few seconds: draw fewer pixels from the next screen change on
-  // (resizing in the middle of a game would throw its pieces around).
+  // Slow for a few seconds: draw fewer pixels. If that doesn't make it faster,
+  // the pixels weren't the problem (say, a TV that only does 30 pictures a
+  // second), so go back to sharp and stay there.
   checkDrawSpeed(dt) {
-    if (!this.tracker.ready || this.maxDpr === PLAIN_DPR) return;
+    if (!this.tracker.ready) return;
+    if (this.trial) {
+      if ((this.trial.t += dt) < JUDGE_SECONDS) return;
+      if (this.fps < this.trial.before * 1.12) { this.sharp = this.trial.from; this.sharpLocked = true; this.sizeCanvas(); }
+      this.trial = null;
+      this.slowFor = 0;
+      return;
+    }
+    if (this.sharpLocked) return;
     this.slowFor = this.fps < SLOW_FPS ? this.slowFor + dt : 0;
-  }
-
-  easeOff() {
-    if (this.maxDpr === PLAIN_DPR || this.slowFor < SLOW_SECONDS) return;
-    this.maxDpr = PLAIN_DPR;
-    this.resize();
+    if (this.slowFor < SLOW_SECONDS) return;
+    // The next step that really has fewer pixels on this screen.
+    let next = this.sharp + 1;
+    while (next < SHARPNESS.length && SHARPNESS[next] >= this.dpr * this.res) next++;
+    if (next >= SHARPNESS.length) { this.sharpLocked = true; return; }
+    this.trial = { t: 0, before: this.fps, from: this.sharp };
+    this.sharp = next;
+    this.sizeCanvas();
   }
 
   setMode(m) {
     if (this.mode && this.mode !== m && this.mode.exit) this.mode.exit(this);
     this.fx.clear();
     this.mode = null;
-    this.easeOff();
     this.mode = m;
     m.init(this);
     this.layoutTargets();
@@ -199,9 +239,37 @@ class App {
     if (this.mode && this.mode.exit) this.mode.exit(this);
     this.fx.clear();
     this.mode = null;
-    this.easeOff();
     this.layoutTargets();
     history.replaceState(null, '', location.pathname + location.search);
+  }
+
+  // The loop itself: one bad frame must never freeze the app.
+  loop(now) {
+    requestAnimationFrame((t) => this.loop(t));
+    try {
+      this.frame(now);
+      this.badFrames = Math.max(0, this.badFrames - 0.05);
+    } catch (err) {
+      this.recover(err);
+    }
+  }
+
+  // Something threw while updating or drawing. Clean up and carry on; if the same
+  // game keeps failing, leave it for the menu.
+  recover(err) {
+    if (this.lastError !== String(err)) console.error(err);
+    this.lastError = String(err);
+    if (this.ctx.reset) this.ctx.reset(); // drops any half-finished clip, transform or filter
+    if (++this.badFrames < 5) return;
+    this.badFrames = 0;
+    const mode = this.mode;
+    try { if (mode && mode.exit) mode.exit(this); } catch (_) { /* it's broken anyway */ }
+    this.fx.clear();
+    this.mode = null;
+    try { this.homeBg.init(this); } catch (_) { /* the menu still works without it */ }
+    this.layoutTargets();
+    history.replaceState(null, '', location.pathname + location.search);
+    if (mode) this.say(`${mode.title} hit a snag. Pick it again to restart it`);
   }
 
   frame(now) {
@@ -228,7 +296,6 @@ class App {
     if (this.toast.t > 0) this.toast.t -= dt;
 
     this.draw(scene);
-    requestAnimationFrame((t) => this.frame(t));
   }
 
   updateHover(dt) {
@@ -245,6 +312,7 @@ class App {
 
   draw(scene) {
     const { ctx, W, H } = this;
+    ctx.setTransform(this.res, 0, 0, this.res, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
     ctx.fillStyle = '#0b0820';
@@ -262,21 +330,24 @@ class App {
 
   drawBackground(scene) {
     const { ctx, W, H, body, tracker } = this;
-    const v = tracker.video;
     if (!tracker.cameraOn) {
       const g = ctx.createLinearGradient(0, 0, 0, H);
       g.addColorStop(0, '#1a1040'); g.addColorStop(1, '#0b0820');
       ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
       return;
     }
-    if (this.view === 'video') {
+    const dim = scene.videoDim ?? 0.22;
+    if (this.view === 'video' && dim >= 1) { // this one paints the whole screen itself
+      ctx.fillStyle = '#08061e';
+      ctx.fillRect(0, 0, W, H);
+    } else if (this.view === 'video') {
       ctx.save();
       ctx.translate(body.ox + body.dw, body.oy);
       ctx.scale(-1, 1);
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(tracker.picture.source(), 0, 0, body.dw, body.dh);
       ctx.restore();
-      ctx.fillStyle = `rgba(8,6,30,${scene.videoDim ?? 0.22})`;
+      ctx.fillStyle = `rgba(8,6,30,${dim})`;
       ctx.fillRect(0, 0, W, H);
     }
     if ((this.view === 'silhouette' || this.debug) && tracker.ready) this.drawSilhouette();
@@ -284,13 +355,16 @@ class App {
 
   drawSilhouette() {
     const { tracker: t, body, ctx } = this;
-    if (this.silCanvas.width !== t.gw) { this.silCanvas.width = t.gw; this.silCanvas.height = t.gh; this.silImg = this.silCtx.createImageData(t.gw, t.gh); }
-    const d = this.silImg.data;
-    for (let i = 0; i < t.gw * t.gh; i++) {
-      const m = t.mask[i];
-      d[i * 4] = 90; d[i * 4 + 1] = 120 + m * 80; d[i * 4 + 2] = 255; d[i * 4 + 3] = m > 0.5 ? 150 : m * 80;
+    if (this.silCanvas.width !== t.gw) { this.silCanvas.width = t.gw; this.silCanvas.height = t.gh; this.silImg = this.silCtx.createImageData(t.gw, t.gh); this.silMask = null; }
+    if (this.silMask !== t.mask) { // only when tracking has something new
+      this.silMask = t.mask;
+      const d = this.silImg.data;
+      for (let i = 0; i < t.gw * t.gh; i++) {
+        const m = t.mask[i];
+        d[i * 4] = 90; d[i * 4 + 1] = 120 + m * 80; d[i * 4 + 2] = 255; d[i * 4 + 3] = m > 0.5 ? 150 : m * 80;
+      }
+      this.silCtx.putImageData(this.silImg, 0, 0);
     }
-    this.silCtx.putImageData(this.silImg, 0, 0);
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(this.silCanvas, body.ox, body.oy, body.dw, body.dh);
   }
@@ -312,17 +386,33 @@ class App {
     }
   }
 
+  // The glowing heading, drawn once and kept: a blur this size is slow every frame.
+  headingImage(text) {
+    const { W, H } = this;
+    const key = [text, W, H, document.fonts.status].join();
+    if (this.headKey === key) return this.head;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = Math.ceil(H * 0.22);
+    const g = c.getContext('2d');
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = `800 ${H * 0.09}px "Baloo 2", system-ui, sans-serif`;
+    g.fillStyle = '#fff';
+    g.shadowColor = 'rgba(255,80,180,0.8)';
+    g.shadowBlur = H * 0.03;
+    g.fillText(text, W / 2, c.height / 2);
+    this.headKey = key;
+    this.head = c;
+    return c;
+  }
+
   drawHome(heading) {
     const { ctx, W, H } = this;
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `800 ${H * 0.09}px "Baloo 2", system-ui, sans-serif`;
-    ctx.fillStyle = '#fff';
-    ctx.shadowColor = 'rgba(255,80,180,0.8)';
-    ctx.shadowBlur = H * 0.03;
-    ctx.fillText(heading, W / 2, H * 0.12);
-    ctx.shadowBlur = 0;
+    const head = this.headingImage(heading);
+    ctx.drawImage(head, (W - head.width) / 2, H * 0.12 - head.height / 2);
     for (const t of this.targets) {
       if (!t.item) continue;
       const p = this.hover.get(t.id) || 0;
@@ -348,9 +438,9 @@ class App {
         ctx.fillRect(-w / 2, h / 2 - h * p, w, h * p);
         ctx.restore();
       }
-      ctx.font = `${h * 0.42}px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif`;
+      const s = h * 0.42 / 0.82; // emojiSprite draws the emoji at 82% of its square
+      ctx.drawImage(emojiSprite(m.icon, 256), -s / 2, -h * 0.1 - s * 0.54, s, s);
       ctx.fillStyle = '#fff';
-      ctx.fillText(m.icon, 0, -h * 0.1);
       ctx.font = `700 ${h * 0.13}px "Baloo 2", system-ui, sans-serif`;
       ctx.fillText(m.title, 0, h * 0.33);
       ctx.restore();
@@ -460,7 +550,9 @@ class App {
     ctx.fillStyle = '#fff';
     ctx.textAlign = 'left';
     const t = this.tracker;
-    ctx.fillText(`camera ${t.video.videoWidth}x${t.video.videoHeight}  screen ${this.W}x${this.H}  light ${(t.picture.light * 100).toFixed(0)}% ${t.picture.auto ? `x${t.picture.gain.toFixed(2)} g${t.picture.gamma.toFixed(2)}${t.picture.broken ? ' plain' : ''}` : 'plain'}  fps ${this.fps.toFixed(0)}  tracking ${t.trackFps.toFixed(0)}  model ${t.poseModel || "-"} ${t.group ? "group " : ""}tiles ${t.grid || "-"} ${t.constructor.delegate || ""} ${(t.poseMs || 0).toFixed(0)}ms  people ${this.body.peopleCount}/${t.numPoses}  ${t.status}`, 10, H - 14);
+    ctx.fillText(`camera ${t.video.videoWidth}x${t.video.videoHeight}  screen ${this.W}x${this.H}  light ${(t.picture.light * 100).toFixed(0)}% ${t.picture.auto ? `x${t.picture.gain.toFixed(2)} g${t.picture.gamma.toFixed(2)}${t.picture.broken ? ' plain' : ''}` : 'plain'}  fps ${this.fps.toFixed(0)}  tracking ${t.trackFps.toFixed(0)}  model ${t.poseModel || "-"} ${t.group ? "group " : ""}tiles ${t.grid || "-"} ${t.delegate || ""} ${t.engine ? t.engine.kind : ""} ${(t.poseMs || 0).toFixed(0)}ms  people ${this.body.peopleCount}/${t.numPoses}  ${t.status}`, 10, H - 14);
+    const trouble = [t.restarts && `tracking restarted ${t.restarts}x (${t.lastBreak})`, this.lastError].filter(Boolean).join('  ');
+    if (trouble) { ctx.fillStyle = '#ff8fab'; ctx.fillText(trouble.slice(0, 160), 10, H - 14 - H * 0.03); }
     ctx.restore();
   }
 }
@@ -490,6 +582,7 @@ const params = new URLSearchParams(location.search);
 
 function begin(useCamera) {
   startEl.classList.add('hidden');
+  app.keepAwake();
   app.sfx.unlock();
   if (!params.has('nofs')) toggleFullscreen();
   if (useCamera) app.tracker.start((s) => { if (s !== 'ready') app.say(s); });
@@ -499,4 +592,17 @@ function begin(useCamera) {
 
 document.getElementById('go').addEventListener('click', () => begin(true));
 document.getElementById('mouse').addEventListener('click', () => begin(false));
+if (!params.has('mouse')) app.tracker.preload();
+
+// Keep a copy of the app on this computer, so it opens fast and works offline (sw.js).
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || params.has('sw'))) {
+  window.addEventListener('load', async () => {
+    try {
+      await navigator.serviceWorker.register('sw.js');
+      const reg = await navigator.serviceWorker.ready;
+      const files = performance.getEntriesByType('resource').map((r) => r.name).filter((u) => u.startsWith(location.origin));
+      setTimeout(() => reg.active.postMessage({ type: 'save', files }), 15000); // once play is under way
+    } catch (e) { console.warn('offline copy unavailable', e); }
+  });
+}
 if (params.has('autostart')) begin(!params.has('mouse'));

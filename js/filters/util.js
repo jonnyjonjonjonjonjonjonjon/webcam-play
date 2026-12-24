@@ -85,17 +85,20 @@ export function drawVideo(ctx, app) {
   ctx.restore();
 }
 
-// A small mirrored copy of the camera picture, redrawn at most once per screen frame.
-const small = { canvas: null, ctx: null, frame: -1 };
-export function smallVideo(app, w) {
+// A small mirrored copy of the camera picture, redrawn only when the camera has a new
+// frame (the screen draws about twice as often). read: the caller wants the pixels
+// themselves, which needs a different kind of canvas.
+const copies = { read: { canvas: null, time: -1 }, draw: { canvas: null, time: -1 } };
+export function smallVideo(app, w, read = false) {
+  const small = copies[read ? 'read' : 'draw'];
   const v = app.tracker.video;
   const vw = v.videoWidth || 16, vh = v.videoHeight || 9;
   const h = Math.round(w * vh / vw);
-  if (!small.canvas) { small.canvas = document.createElement('canvas'); small.ctx = small.canvas.getContext('2d', { willReadFrequently: true }); }
+  if (!small.canvas) { small.canvas = document.createElement('canvas'); small.ctx = small.canvas.getContext('2d', { willReadFrequently: read }); }
   const c = small.canvas;
-  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; small.frame = -1; }
-  if (small.frame !== app.frameNo) {
-    small.frame = app.frameNo;
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; small.time = -1; }
+  if (small.time !== app.tracker.frameId) {
+    small.time = app.tracker.frameId;
     small.ctx.save();
     small.ctx.translate(w, 0);
     small.ctx.scale(-1, 1);
@@ -111,25 +114,27 @@ export function maskCanvas(app, lo = 0.3, hi = 0.7) {
   const t = app.tracker;
   if (!maskImg.canvas) { maskImg.canvas = document.createElement('canvas'); maskImg.ctx = maskImg.canvas.getContext('2d'); }
   const c = maskImg.canvas;
-  if (c.width !== t.gw || c.height !== t.gh) { c.width = t.gw; c.height = t.gh; maskImg.img = maskImg.ctx.createImageData(t.gw, t.gh); maskImg.src = null; }
-  if (maskImg.src !== t.mask) {
-    // tracker swaps mask arrays on each new result, so a new array means new data
-    maskImg.src = t.mask;
-    const d = maskImg.img.data, m = t.mask, k = 255 / (hi - lo);
-    for (let i = 0; i < m.length; i++) {
-      const a = (m[i] - lo) * k;
-      d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = 255;
-      d[i * 4 + 3] = a < 0 ? 0 : a > 255 ? 255 : a;
-    }
+  // The finest mask there is; before the first result, the empty grid.
+  const m = t.fineMask || t.mask, mw = t.fineMask ? t.frameW : t.gw, mh = t.fineMask ? t.frameH : t.gh;
+  if (c.width !== mw || c.height !== mh) { c.width = mw; c.height = mh; maskImg.img = maskImg.ctx.createImageData(mw, mh); maskImg.img.data.fill(255); maskImg.src = null; }
+  if (maskImg.src !== m || maskImg.lo !== lo || maskImg.hi !== hi) {
+    // a new result brings new arrays, so a new array means new data
+    maskImg.src = m; maskImg.lo = lo; maskImg.hi = hi;
+    const d = maskImg.img.data, one = t.fineMask ? 255 : 1, k = 255 / ((hi - lo) * one), low = lo * one;
+    for (let i = 0; i < m.length; i++) d[i * 4 + 3] = (m[i] - low) * k; // clamps to 0..255 by itself
     maskImg.ctx.putImageData(maskImg.img, 0, 0);
   }
   return c;
 }
 
 // Cells on the edge of a body (person inside, not-person next to it), in screen px.
+const edgeMemo = { mask: null, key: '', out: [] };
 export function bodyEdges(app, step = 1) {
   const t = app.tracker, b = app.body, m = t.mask, gw = t.gw, gh = t.gh;
+  const key = [step, b.ox, b.oy, b.dw, b.dh].join();
+  if (edgeMemo.mask === m && edgeMemo.key === key) return edgeMemo.out;
   const out = [];
+  edgeMemo.mask = m; edgeMemo.key = key; edgeMemo.out = out;
   const sx = b.dw / gw, sy = b.dh / gh;
   for (let y = 1; y < gh - 1; y += step) {
     for (let x = 1; x < gw - 1; x += step) {

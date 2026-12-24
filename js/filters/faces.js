@@ -353,7 +353,7 @@ const MATCH = [33, 133, 362, 263, 70, 300, 168, 1, 4, 61, 291, 0, 17, 152, 10, 2
 export function makeFaceSwap() {
   return {
     id: 'faceswap', title: 'Face swap', icon: '🔄', color: '#c77dff',
-    faces: true, mesh: true,
+    faces: true, mesh: true, snap: true,
     hint: 'Sit or stand next to someone and swap faces! Clap to switch who gets whose.',
     videoDim: 0,
     init(app) { this.app = app; this.rot = 0; this.off = document.createElement('canvas'); this.offCtx = this.off.getContext('2d'); },
@@ -362,11 +362,11 @@ export function makeFaceSwap() {
     drawWarped: drawWarpedImpl,
     draw(ctx, app) {
       const t = app.tracker;
-      if (!t.snap || !t.mesher) return; // still loading: plain camera picture
+      if (!t.snap || !t.meshReady) return; // still loading: plain camera picture
       // background: the still frame the faces were measured on
       drawSnap(ctx, app);
       const b = app.body;
-      if (!this.warp) this.warp = new FaceWarp();
+      if (!this.warp || this.warp.lost) { this.warp = new FaceWarp(); this.drawn = null; } // lost: the graphics chip was reset
       if (this.warp.ok) { this.drawWarped(ctx, app); return; }
       const meshes = t.meshes.slice().sort((a, c) => a.cx - c.cx).map((m) => {
         const P = (i) => { const [x, y] = b.toScreen(m.pts[i * 2], m.pts[i * 2 + 1]); return { x, y }; };
@@ -397,13 +397,17 @@ function drawWarpedImpl(ctx, app) {
   const meshes = t.meshes.slice().sort((a, c) => a.cx - c.cx);
   if (!meshes.length) return;
   if (!warp.ready) warp.setup(meshes[0].pts);
-  warp.begin(app.W, app.H, t.snap);
-  const toScreen = (u, v) => b.toScreen(u, v);
-  const n = meshes.length;
-  if (n === 1) warp.face(meshes[0].pts, meshes[0].pts, toScreen, true);
-  else {
-    const shift = 1 + (this.rot % (n - 1));
-    for (let i = 0; i < n; i++) warp.face(meshes[(i + shift) % n].pts, meshes[i].pts, toScreen);
+  // The screen draws more often than faces are measured: reuse the last warp until there's news.
+  const n = meshes.length, news = [this.rot, app.W, app.H].join();
+  if (this.drawn !== t.snap || this.drawnFor !== news) {
+    this.drawn = t.snap; this.drawnFor = news;
+    warp.begin(app.W, app.H, t.snap);
+    const toScreen = (u, v) => b.toScreen(u, v);
+    if (n === 1) warp.face(meshes[0].pts, meshes[0].pts, toScreen, true);
+    else {
+      const shift = 1 + (this.rot % (n - 1));
+      for (let i = 0; i < n; i++) warp.face(meshes[(i + shift) % n].pts, meshes[i].pts, toScreen);
+    }
   }
   ctx.drawImage(warp.canvas, 0, 0);
   if (n === 1) say(ctx, 'Get a friend in to swap faces!', app.W / 2, app.H * 0.12, app.H * 0.045);

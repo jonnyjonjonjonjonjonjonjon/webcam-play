@@ -1,3 +1,9 @@
+@font-face {
+  font-family: "Baloo 2";
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("../fonts/baloo2-latin.woff2") format("woff2");
+}
 html, body {
   margin: 0;
   height: 100%;

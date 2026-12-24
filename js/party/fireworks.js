@@ -1,6 +1,8 @@
 // Fireworks show: a rocket goes up on each beat, harder beats make bigger
 // shells, build-ups fizz with glitter fountains and a drop sets off the finale.
 
+import { shade } from './shade.js';
+
 const COLORS = [0, 30, 50, 120, 190, 220, 280, 320];
 
 export function makeFireworks() {
@@ -116,10 +118,12 @@ export function makeFireworks() {
       for (const p of this.parts) {
         const k = 1 - p.age / p.life;
         const tw = p.life > 2 || Math.random() > 0.15 ? 1 : 0.2; // a bit of twinkle
-        c.fillStyle = `hsla(${p.hue},${p.sat}%,${55 + k * 30}%,${k * tw})`;
+        c.fillStyle = shade(p.hue, p.sat, 55 + k * 30);
+        c.globalAlpha = k * tw;
         const s = p.size * (0.6 + k * 0.8);
         c.fillRect(p.x - s, p.y - s, s * 2, s * 2);
       }
+      c.globalAlpha = 1;
       for (const r of this.rockets) {
         c.fillStyle = '#fff6d0';
         c.fillRect(r.x - 2, r.y - 2, 4, 4);

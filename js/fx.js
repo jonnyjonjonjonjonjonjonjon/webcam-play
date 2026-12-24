@@ -17,7 +17,7 @@ export class Fx {
   // A burst of short-lived sparks.
   burst(x, y, { count = 16, speed = 400, colors = PARTY, size = 5, life = 0.8, gravity = 600, vx = 0, vy = 0, shape = 'dot' } = {}) {
     for (let i = 0; i < count; i++) {
-      if (this.sparks.length > 1500) this.sparks.shift();
+      if (this.sparks.length > 1500) this.sparks[(Math.random() * 1500) | 0] = this.sparks.pop();
       const a = Math.random() * Math.PI * 2, s = speed * (0.3 + Math.random() * 0.7);
       this.sparks.push({
         x, y, vx: Math.cos(a) * s + vx, vy: Math.sin(a) * s + vy,
@@ -64,7 +64,7 @@ export class Fx {
     for (let i = s.length - 1; i >= 0; i--) {
       const p = s[i];
       p.life -= dt;
-      if (p.life <= 0) { s.splice(i, 1); continue; }
+      if (p.life <= 0) { s[i] = s[s.length - 1]; s.pop(); continue; }
       p.vx *= 1 - 1.5 * dt; p.vy *= 1 - 1.5 * dt;
       p.vy += p.g * dt;
       p.x += p.vx * dt; p.y += p.vy * dt;

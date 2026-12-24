@@ -4,7 +4,8 @@
 //  1. noise clean-up: blend with the previous frame wherever nothing is moving
 //  2. automatic brightness and contrast, judged mostly by the people in view
 //  3. gentle sharpening that leaves noise and strong edges alone
-// The tracker still sees the untouched camera. Without WebGL (or if it is lost)
+// It is off to begin with (B switches it on, for dim rooms): the camera's own picture is
+// usually the better one. The tracker always sees the untouched camera. Without WebGL (or if it is lost)
 // everything simply draws the camera as it is.
 
 const MAX_GAIN = 1.8;     // most contrast stretch: more than this shows up camera noise
@@ -56,7 +57,7 @@ void main() {
 export class Picture {
   constructor(video) {
     this.video = video;
-    this.auto = true;
+    this.auto = false;        // off: show exactly what the camera sends
     this.black = 0; this.gain = 1; this.gamma = 1;
     this.light = 0;           // average brightness of the untouched camera image, 0-1
     this.hist = new Uint32Array(256);

@@ -28,8 +28,11 @@ const HOLD_CORNER = 1.5; // seconds to trigger a corner button
 class App {
   constructor() {
     this.canvas = document.getElementById('stage');
-    this.ctx = this.canvas.getContext('2d', { alpha: false }); // nothing shows through: cheaper to put on screen
+    this.ctx = this.canvas.getContext('2d'); // see-through where the camera shows
     this.tracker = new Tracker();
+    this.camera = document.getElementById('camera');
+    this.camera.append(this.tracker.video);
+    this.cameraShown = null;
     this.body = new Body(this.tracker);
     this.sfx = new Sfx();
     this.fx = new Fx(this);
@@ -166,7 +169,7 @@ class App {
       else if (k === ' ') { e.preventDefault(); this.fx.shockwave(this.W / 2, this.H / 2); }
       else if (k === 'm') { this.sfx.muted = !this.sfx.muted; this.say(this.sfx.muted ? 'Sound off' : 'Sound on'); }
       else if (k === 'v') { this.view = { video: 'silhouette', silhouette: 'dark', dark: 'video' }[this.view]; this.say('View: ' + this.view); }
-      else if (k === 'b') { const p = this.tracker.picture; p.auto = !p.auto; this.say(p.auto ? 'Picture clean-up on' : 'Picture clean-up off'); }
+      else if (k === 'b') { const p = this.tracker.picture; p.auto = !p.auto; this.say(p.auto ? 'Picture boost on' : 'Picture boost off: just as the camera sends it'); }
       else if (k === 'd') this.debug = !this.debug;
       else if (k === 'g' && this.tracker.ready) {
         this.say(!this.tracker.group ? 'Big group mode: finding up to 8 people…' : 'Normal mode');
@@ -315,8 +318,6 @@ class App {
     ctx.setTransform(this.res, 0, 0, this.res, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = '#0b0820';
-    ctx.fillRect(0, 0, W, H);
     this.drawBackground(scene);
     scene.draw(ctx, this);
     this.fx.draw(ctx);
@@ -328,25 +329,31 @@ class App {
     if (this.debug) this.drawDebug();
   }
 
+  // Which camera picture shows behind the drawing: the camera itself, the boosted copy, or none.
+  showCamera(el) {
+    if (this.cameraShown === el) return;
+    if (this.cameraShown) this.cameraShown.classList.remove('shown');
+    this.cameraShown = el;
+    if (!el) return;
+    if (el.parentNode !== this.camera) this.camera.append(el);
+    el.classList.add('shown');
+  }
+
   drawBackground(scene) {
-    const { ctx, W, H, body, tracker } = this;
+    const { ctx, W, H, tracker } = this;
+    const dim = scene.videoDim ?? 0;
+    // Scenes at 1 paint the whole screen themselves.
+    const live = tracker.cameraOn && this.view === 'video' && dim < 1;
+    this.showCamera(live ? tracker.picture.source() : null);
+    if (live) ctx.clearRect(0, 0, W, H);
+    else { ctx.fillStyle = '#0b0820'; ctx.fillRect(0, 0, W, H); }
     if (!tracker.cameraOn) {
       const g = ctx.createLinearGradient(0, 0, 0, H);
       g.addColorStop(0, '#1a1040'); g.addColorStop(1, '#0b0820');
       ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
       return;
     }
-    const dim = scene.videoDim ?? 0.22;
-    if (this.view === 'video' && dim >= 1) { // this one paints the whole screen itself
-      ctx.fillStyle = '#08061e';
-      ctx.fillRect(0, 0, W, H);
-    } else if (this.view === 'video') {
-      ctx.save();
-      ctx.translate(body.ox + body.dw, body.oy);
-      ctx.scale(-1, 1);
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(tracker.picture.source(), 0, 0, body.dw, body.dh);
-      ctx.restore();
+    if (live && dim > 0) {
       ctx.fillStyle = `rgba(8,6,30,${dim})`;
       ctx.fillRect(0, 0, W, H);
     }
@@ -446,7 +453,7 @@ class App {
       ctx.restore();
     }
     ctx.font = `600 ${H * 0.03}px "Baloo 2", system-ui, sans-serif`;
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fillStyle = '#fff';
     const t = this.tracker;
     let line;
     if (this.mode && this.mode.menuHint) line = this.mode.menuHint(this);
@@ -454,6 +461,10 @@ class App {
     else if (t.status === 'idle') line = 'Playing with the mouse  •  Click a picture to pick it';
     else if (t.status === 'ready') line = '';
     else line = t.status + (t.error ? '  •  You can still play with the mouse' : '');
+    ctx.lineJoin = 'round'; // outlined, to read over a bright camera picture
+    ctx.lineWidth = H * 0.009;
+    ctx.strokeStyle = 'rgba(20,14,50,0.85)';
+    ctx.strokeText(line, W / 2, H * 0.94);
     ctx.fillText(line, W / 2, H * 0.94);
     ctx.restore();
   }

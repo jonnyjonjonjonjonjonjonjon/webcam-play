@@ -81,7 +81,7 @@ export function drawVideo(ctx, app) {
   ctx.translate(body.ox + body.dw, body.oy);
   ctx.scale(-1, 1);
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(tracker.video, 0, 0, body.dw, body.dh);
+  ctx.drawImage(tracker.picture.source(), 0, 0, body.dw, body.dh);
   ctx.restore();
 }
 
@@ -99,7 +99,7 @@ export function smallVideo(app, w) {
     small.ctx.save();
     small.ctx.translate(w, 0);
     small.ctx.scale(-1, 1);
-    small.ctx.drawImage(v, 0, 0, w, h);
+    small.ctx.drawImage(app.tracker.picture.source(), 0, 0, w, h);
     small.ctx.restore();
   }
   return small;

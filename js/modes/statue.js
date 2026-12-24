@@ -27,7 +27,7 @@ export const statue = {
   icon: '🗿',
   color: '#c9ada7',
   hint: 'Strike a pose and freeze! Last statue standing wins.',
-  videoDim: 0.3,
+  videoDim: 0.12,
 
   init(app) {
     this.app = app;

@@ -24,7 +24,7 @@ export const slice = {
   icon: '🍉',
   color: '#06d6a0',
   hint: 'Swipe fast to slice! Leave the bombs 💣 and rotten fruit alone.',
-  videoDim: 0.5,
+  videoDim: 0.28,
 
   init(app) {
     this.app = app;

@@ -12,6 +12,21 @@ html, body {
   color: #fff;
   font-family: "Baloo 2", system-ui, sans-serif;
 }
+/* The camera picture itself, mirrored, under the drawing: the browser shows it at the
+   screen's full sharpness, exactly as the camera sends it. */
+#camera {
+  position: fixed;
+  inset: 0;
+  transform: scaleX(-1);
+}
+#camera > * {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  visibility: hidden;
+}
+#camera > .shown { visibility: visible; }
 #stage {
   position: fixed;
   inset: 0;

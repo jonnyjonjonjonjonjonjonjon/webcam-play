@@ -29,8 +29,8 @@ export const filters = {
     if (want) this.show(want);
   },
 
-  // Dim the camera picture behind the picker; filters choose their own.
-  get videoDim() { return this.cur ? this.cur.videoDim ?? 0 : 0.22; },
+  // Filters choose how much to darken the camera picture.
+  get videoDim() { return this.cur ? this.cur.videoDim ?? 0 : 0; },
 
   menu() { return this.cur ? null : this.list; },
   menuHint(app) {

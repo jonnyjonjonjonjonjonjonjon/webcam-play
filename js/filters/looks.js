@@ -306,7 +306,8 @@ export function makeMirror() {
         drawVideo(ctx, app);
         ctx.restore();
       };
-      // draw the folded half over the normal picture
+      // Both halves from the same camera frame, so they always meet at the fold.
+      drawVideo(ctx, app);
       if (f === 'left') piece([W / 2, 0, W / 2, H], -1, 1, W, 0);
       else if (f === 'right') piece([0, 0, W / 2, H], -1, 1, W, 0);
       else if (f === 'top') piece([0, H / 2, W, H / 2], 1, -1, 0, H);

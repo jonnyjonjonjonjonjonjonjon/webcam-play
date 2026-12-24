@@ -5,6 +5,24 @@
 const STYLES = ['bars', 'mirror', 'ring', 'wave', 'layers'];
 const NAMES = { bars: 'Equaliser bars', mirror: 'Mirrored bars', ring: 'Ring of bars', wave: 'Waveform', layers: 'Bass, mids and highs' };
 
+// Soft wide lines are drawn on this small canvas and stretched over the picture. At
+// full size they overload the graphics chip, which then has no time for body tracking.
+// willReadFrequently keeps the small canvas off the graphics chip altogether.
+const GLOW_W = 640;
+let glow = null;
+
+function glowCanvas(W, H) {
+  const w = GLOW_W, h = Math.max(1, Math.round(GLOW_W * H / W));
+  if (!glow) glow = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  if (glow.canvas.width !== w || glow.canvas.height !== h) { glow.canvas.width = w; glow.canvas.height = h; }
+  glow.setTransform(1, 0, 0, 1, 0, 0);
+  glow.globalCompositeOperation = 'source-over';
+  glow.clearRect(0, 0, w, h);
+  glow.setTransform(w / W, 0, 0, h / H, 0, 0);
+  glow.lineJoin = 'round';
+  return glow;
+}
+
 export function makeLevels() {
   return {
     id: 'levels',
@@ -104,24 +122,34 @@ export function makeLevels() {
     },
 
     wave(ctx, W, H, m) {
-      const cy = H / 2, amp = H * 0.32;
-      ctx.lineJoin = 'round';
+      const cy = H / 2, amp = H * 0.32, soft = glowCanvas(W, H);
+      soft.globalCompositeOperation = 'lighter';
+      let front = null;
       for (let k = this.trail.length - 1; k >= 0; k--) {
-        const w = this.trail[k], n = w.length;
+        const w = this.trail[k], n = w.length, step = Math.max(1, Math.floor(n / 256));
         const fade = 1 - k / this.trail.length;
         const hue = (this.hue + k * 25) % 360;
-        ctx.beginPath();
-        for (let i = 0; i < n; i++) {
-          const x = (i / (n - 1)) * W, y = cy + w[i] * amp * (1 + k * 0.08);
-          if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+        const line = new Path2D();
+        for (let i = 0; i < n; i += step) {
+          const x = (i / (n - step)) * W, y = cy + w[i] * amp * (1 + k * 0.08);
+          if (i) line.lineTo(x, y); else line.moveTo(x, y);
         }
-        ctx.strokeStyle = `hsla(${hue},100%,60%,${0.12 * fade})`;
-        ctx.lineWidth = H * 0.03;
-        ctx.stroke();
-        ctx.strokeStyle = `hsla(${hue},100%,${k ? 60 : 85}%,${(k ? 0.35 : 1) * fade})`;
-        ctx.lineWidth = H * (k ? 0.004 : 0.007);
-        ctx.stroke();
+        soft.strokeStyle = `hsla(${hue},100%,60%,${0.12 * fade})`;
+        soft.lineWidth = H * 0.03;
+        soft.stroke(line);
+        if (k) {
+          soft.strokeStyle = `hsla(${hue},100%,60%,${0.35 * fade})`;
+          soft.lineWidth = H * 0.004;
+          soft.stroke(line);
+        } else front = line;
       }
+      ctx.drawImage(soft.canvas, 0, 0, W, H);
+      if (!front) return;
+      // only the newest line is drawn sharp
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = `hsl(${this.hue},100%,85%)`;
+      ctx.lineWidth = H * 0.007;
+      ctx.stroke(front);
     },
 
     layers(ctx, W, H, m) {
@@ -131,30 +159,35 @@ export function makeLevels() {
         { v: m.mid, hue: 140, freq: 2.6, amp: 0.2, y: 0.58, p: this.phase[1] },
         { v: m.bass, hue: 330, freq: 1.3, amp: 0.28, y: 0.76, p: this.phase[0] },
       ];
+      const soft = glowCanvas(W, H);
       for (const L of layers) {
         const a = H * L.amp * (0.15 + L.v * 0.85);
-        ctx.beginPath();
-        ctx.moveTo(0, H);
-        for (let x = 0; x <= W; x += W / 120) {
-          const u = x / W;
+        const shape = new Path2D();
+        shape.moveTo(0, H);
+        for (let i = 0; i <= 120; i++) {
+          const u = i / 120;
           const y = H * L.y - a * (0.6 * Math.sin(u * Math.PI * 2 * L.freq + L.p) + 0.4 * Math.sin(u * Math.PI * 2 * L.freq * 2.3 - L.p * 1.7));
-          ctx.lineTo(x, y);
+          shape.lineTo(u * W, y);
         }
-        ctx.lineTo(W, H);
-        ctx.closePath();
+        shape.lineTo(W, H);
+        shape.closePath();
         const gr = ctx.createLinearGradient(0, H * (L.y - L.amp), 0, H);
         gr.addColorStop(0, `hsla(${L.hue},100%,${55 + L.v * 15}%,0.85)`);
         gr.addColorStop(1, `hsla(${L.hue},90%,18%,0.9)`);
         ctx.fillStyle = gr;
-        ctx.fill();
-        // glowing crest: soft wide lines (a real blur this wide is very slow)
-        ctx.lineJoin = 'round';
+        ctx.fill(shape);
+        // this layer hides the glow of the ones behind it, then adds its own crest
+        soft.globalCompositeOperation = 'destination-out';
+        soft.fillStyle = '#000';
+        soft.fill(shape);
+        soft.globalCompositeOperation = 'source-over';
         for (const k of [1, 0.45, 0.12]) {
-          ctx.strokeStyle = `hsla(${L.hue},100%,${70 - k * 15}%,${0.16 + (1 - k) * 0.3})`;
-          ctx.lineWidth = H * 0.035 * (0.3 + L.v) * k;
-          ctx.stroke();
+          soft.strokeStyle = `hsla(${L.hue},100%,${70 - k * 15}%,${0.16 + (1 - k) * 0.3})`;
+          soft.lineWidth = H * 0.035 * (0.3 + L.v) * k;
+          soft.stroke(shape);
         }
       }
+      ctx.drawImage(soft.canvas, 0, 0, W, H);
     },
   };
 }

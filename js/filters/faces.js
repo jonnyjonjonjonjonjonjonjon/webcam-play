@@ -362,7 +362,7 @@ export function makeFaceSwap() {
     drawWarped: drawWarpedImpl,
     draw(ctx, app) {
       const t = app.tracker;
-      if (!t.snap || !t.mesher) return; // still loading: plain camera picture
+      if (!t.snap || !t.meshReady) return; // still loading: plain camera picture
       // background: the still frame the faces were measured on
       drawSnap(ctx, app);
       const b = app.body;

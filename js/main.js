@@ -25,7 +25,7 @@ const HOLD_CORNER = 1.5; // seconds to trigger a corner button
 class App {
   constructor() {
     this.canvas = document.getElementById('stage');
-    this.ctx = this.canvas.getContext('2d');
+    this.ctx = this.canvas.getContext('2d', { alpha: false }); // nothing shows through: cheaper to put on screen
     this.tracker = new Tracker();
     this.body = new Body(this.tracker);
     this.sfx = new Sfx();
@@ -39,7 +39,8 @@ class App {
     this.fps = 60;
     this.maxDpr = SHARP_DPR;
     this.slowFor = 0;
-    this.message = '';
+    this.badFrames = 0;
+    this.lastError = '';
     this.toast = { text: '', t: 0 };
     this.homeBg = makeStorm('confetti');
     this.silCanvas = document.createElement('canvas');
@@ -49,7 +50,7 @@ class App {
     window.addEventListener('resize', () => this.resize());
     this.bindInput();
     this.homeBg.init(this);
-    requestAnimationFrame((t) => this.frame(t));
+    requestAnimationFrame((t) => this.loop(t));
   }
 
   resize() {
@@ -203,6 +204,35 @@ class App {
     history.replaceState(null, '', location.pathname + location.search);
   }
 
+  // The loop itself: one bad frame must never freeze the app.
+  loop(now) {
+    requestAnimationFrame((t) => this.loop(t));
+    try {
+      this.frame(now);
+      this.badFrames = Math.max(0, this.badFrames - 0.05);
+    } catch (err) {
+      this.recover(err);
+    }
+  }
+
+  // Something threw while updating or drawing. Clean up and carry on; if the same
+  // game keeps failing, leave it for the menu.
+  recover(err) {
+    if (this.lastError !== String(err)) console.error(err);
+    this.lastError = String(err);
+    if (this.ctx.reset) this.ctx.reset(); // drops any half-finished clip, transform or filter
+    if (++this.badFrames < 5) return;
+    this.badFrames = 0;
+    const mode = this.mode;
+    try { if (mode && mode.exit) mode.exit(this); } catch (_) { /* it's broken anyway */ }
+    this.fx.clear();
+    this.mode = null;
+    try { this.homeBg.init(this); } catch (_) { /* the menu still works without it */ }
+    this.layoutTargets();
+    history.replaceState(null, '', location.pathname + location.search);
+    if (mode) this.say(`${mode.title} hit a snag. Pick it again to restart it`);
+  }
+
   frame(now) {
     const rawDt = Math.max(0.001, (now - this.last) / 1000);
     const dt = Math.min(1 / 30, rawDt);
@@ -227,7 +257,6 @@ class App {
     if (this.toast.t > 0) this.toast.t -= dt;
 
     this.draw(scene);
-    requestAnimationFrame((t) => this.frame(t));
   }
 
   updateHover(dt) {
@@ -459,7 +488,7 @@ class App {
     ctx.fillStyle = '#fff';
     ctx.textAlign = 'left';
     const t = this.tracker;
-    ctx.fillText(`camera ${t.video.videoWidth}x${t.video.videoHeight}  screen ${this.W}x${this.H}  fps ${this.fps.toFixed(0)}  tracking ${t.trackFps.toFixed(0)}  model ${t.poseModel || "-"} ${t.group ? "group " : ""}tiles ${t.grid || "-"} ${t.constructor.delegate || ""} ${(t.poseMs || 0).toFixed(0)}ms  people ${this.body.peopleCount}/${t.numPoses}  ${t.status}`, 10, H - 14);
+    ctx.fillText(`camera ${t.video.videoWidth}x${t.video.videoHeight}  screen ${this.W}x${this.H}  fps ${this.fps.toFixed(0)}  tracking ${t.trackFps.toFixed(0)}  model ${t.poseModel || "-"} ${t.group ? "group " : ""}tiles ${t.grid || "-"} ${t.delegate || ""} ${t.engine ? t.engine.kind : ""} ${(t.poseMs || 0).toFixed(0)}ms  people ${this.body.peopleCount}/${t.numPoses}  ${t.status}`, 10, H - 14);
     ctx.restore();
   }
 }
@@ -498,4 +527,5 @@ function begin(useCamera) {
 
 document.getElementById('go').addEventListener('click', () => begin(true));
 document.getElementById('mouse').addEventListener('click', () => begin(false));
+if (!params.has('mouse')) app.tracker.preload();
 if (params.has('autostart')) begin(!params.has('mouse'));

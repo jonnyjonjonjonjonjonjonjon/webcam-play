@@ -45,7 +45,7 @@ export function makeHeat() {
       const t = app.tracker;
       const px = t.framePx;
       if (!t.ready || !px) return;
-      const cw = t.segCanvas.width, ch = t.segCanvas.height, gw = t.gw;
+      const cw = t.frameW, ch = t.frameH, gw = t.gw;
       if (this.c.width !== cw || this.c.height !== ch) { this.c.width = cw; this.c.height = ch; this.img = this.g.createImageData(cw, ch); }
       const d = this.img.data, m = t.mask, mo = t.motion;
       const pal = this.pal ? RAINBOW : IRON;

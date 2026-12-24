@@ -14,7 +14,7 @@ export const pinata = {
   icon: '🪅',
   color: '#ff4d6d',
   hint: 'Whack the piñata! Hit it hard to crack it open.',
-  videoDim: 0.45,
+  videoDim: 0.25,
 
   init(app) {
     this.app = app;

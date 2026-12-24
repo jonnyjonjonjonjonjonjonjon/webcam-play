@@ -10,6 +10,7 @@
 // video the players see.
 
 import { FilesetResolver, ImageSegmenter, PoseLandmarker, FaceDetector, FaceLandmarker } from '../vendor/mediapipe/vision_bundle.mjs';
+import { Picture } from './picture.js';
 
 const GRID_W = 160; // collision grid resolution (height follows camera aspect)
 const KEY_POINTS = [0, 11, 12, 13, 14, 15, 16, 19, 20, 23, 24, 25, 26, 27, 28]; // nose, shoulders, elbows, wrists, hands, hips, knees, ankles
@@ -98,6 +99,7 @@ export class Tracker {
     this.lastTrackTime = 0;
     this.trackFps = 0;
     this.nextPersonId = 1;
+    this.picture = new Picture(this.video);
     this.numPoses = MAX_PEOPLE;
     this.trackCost = 0;
     this.lastTrackEnd = 0;
@@ -291,6 +293,7 @@ export class Tracker {
     c.drawImage(v, 0, 0, cw, ch);
     c.restore();
     try { this.framePx = c.getImageData(0, 0, cw, ch).data; } catch (e) { this.framePx = null; }
+    if (this.framePx) this.picture.measure(this.framePx, now, this.mask, this.gw);
     try {
       this.segmenter.segmentForVideo(this.segCanvas, now, (res) => {
         const m = res.confidenceMasks && res.confidenceMasks[0];
@@ -455,7 +458,7 @@ export class Tracker {
     if (!this.snap) { this.snap = document.createElement('canvas'); this.snapCtx = this.snap.getContext('2d'); }
     const vw = v.videoWidth, vh = v.videoHeight;
     if (this.snap.width !== vw || this.snap.height !== vh) { this.snap.width = vw; this.snap.height = vh; }
-    this.snapCtx.drawImage(v, 0, 0);
+    this.snapCtx.drawImage(this.picture.source(), 0, 0);
     this.snapTime = now;
   }
 

@@ -382,11 +382,12 @@ class App {
       if (h.mouse) continue;
       const r = H * 0.03;
       ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
+      // White inside deeper blue, to stand out against bright and dark rooms alike.
       const g = ctx.createRadialGradient(h.x, h.y, 0, h.x, h.y, r * 2);
-      g.addColorStop(0, 'rgba(255,255,255,0.9)');
-      g.addColorStop(0.4, 'rgba(120,220,255,0.5)');
-      g.addColorStop(1, 'rgba(120,220,255,0)');
+      g.addColorStop(0, 'rgba(255,255,255,1)');
+      g.addColorStop(0.25, 'rgba(225,246,255,0.95)');
+      g.addColorStop(0.5, 'rgba(50,165,255,0.65)');
+      g.addColorStop(1, 'rgba(50,165,255,0)');
       ctx.fillStyle = g;
       ctx.beginPath(); ctx.arc(h.x, h.y, r * 2, 0, Math.PI * 2); ctx.fill();
       ctx.restore();

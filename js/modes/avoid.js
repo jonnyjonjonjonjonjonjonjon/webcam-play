@@ -513,7 +513,10 @@ export function overlaps(poly, r) {
 
 // One safe spot per player: within reach, side by side, and not where they already are.
 export function safeSpots(W, H, d, players, time) {
-  const total = players.reduce((s, p) => s + p.w * d.room, 0);
+  // Close to the camera a roomy spot would push all the red to one side, so it gets
+  // snugger there, but never narrower than the player.
+  const wide = (p) => (p.blob ? p.w * d.room : Math.min(p.w * d.room, Math.max(p.sw * 1.45, W * 0.3)));
+  const total = players.reduce((s, p) => s + wide(p), 0);
   // A crowd has to huddle up, some behind others, or there'd be no room for red.
   const squeeze = Math.min(1, W * (players.length > 1 ? 0.55 : 0.75) / total);
   const order = [...players].sort((a, b) => a.x - b.x);
@@ -523,27 +526,31 @@ export function safeSpots(W, H, d, players, time) {
     const places = [Math.random(), Math.random()];
     const cuts = order.map(() => (order.length > 2 ? pick(places) : Math.random())).sort((a, b) => a - b);
     const free = W - total * squeeze;
-    let used = 0, cost = Math.random() * 0.3;
+    let used = 0, cost = Math.random();
     const spots = order.map((p, i) => {
-      const w = p.w * d.room * squeeze, x = cuts[i] * free + used + w / 2;
+      const w = wide(p) * squeeze, x = cuts[i] * free + used + w / 2;
       used += w;
       const move = Math.abs(x - p.x);
       const reach = p.w * 1.6 * Math.max(1, time - 1.5); // a brisk sideways walk
-      cost += Math.max(0, move - reach) / p.w * 5 + Math.max(0, 1 - move / w);
+      cost += Math.max(0, move - reach) / p.w * 5 + Math.max(0, 1 - move / (w * 0.5));
+      // any real step will do: always going furthest would empty the same side every time
       return { p, x, w };
     });
     if (cost < bestCost) { best = spots; bestCost = cost; }
   }
-  return best.map(({ p, x, w }) => {
+  return best.flatMap(({ p, x, w }) => {
     if (p.blob) {
       const y = rand(w / 2 + H * 0.2, H - w / 2);
-      return { x0: x - w / 2, x1: x + w / 2, y0: y - w / 2, y1: y + w / 2 };
+      return [{ x0: x - w / 2, x1: x + w / 2, y0: y - w / 2, y1: y + w / 2 }];
     }
     // Ducking is wider than standing, and only fair if the head stays well in view.
     const ducked = p.top + p.sw * 1.3;
     const duck = Math.random() < d.duck && ducked < H * 0.5;
     const half = w / 2 * (duck ? 1.2 : 1);
-    return { x0: x - half, x1: x + half, y0: Math.max(0, duck ? ducked : p.top - p.sw * 0.15), y1: p.floor };
+    // A narrow part for the head on a wide one for the body: red fits beside the head.
+    const y0 = Math.max(0, duck ? ducked : p.top - p.sw * 0.15), neck = y0 + p.sw * 1.1;
+    const head = Math.min(half, p.sw * 0.5 * Math.max(1, d.room));
+    return [{ x0: x - head, x1: x + head, y0, y1: neck }, { x0: x - half, x1: x + half, y0: neck, y1: p.floor }];
   });
 }
 
@@ -555,16 +562,20 @@ export function layOut(W, H, d, players, time) {
   const aims = players.map((p) => [p.x, p.blob ? p.blob.y : rand(p.top + p.sw, H * 0.85)]).sort(() => Math.random() - 0.5);
   const kinds = KINDS.filter((k) => d.level >= k.from);
   const shapes = [];
+  // Every shape goes to the part of the screen with the least red so far (left, middle
+  // or right, starting anywhere), so the whole screen is in play.
+  const red = [0, 1, 2].map(() => Math.random() * 0.01);
   for (let i = 0; i < d.count; i++) {
     const size0 = Math.sqrt(d.cover * W * H / d.count * rand(0.7, 1.4));
-    const aim = i < Math.ceil(d.count / 2) ? aims[i] : null;
+    const aim = i < Math.floor(d.count / 3) ? aims[i] : null;
+    const part = red.indexOf(Math.min(...red));
     const pts = unitArea(pick(kinds).make());
-    for (let k = 0; k < 90; k++) {
+    for (let k = 0; k < 120; k++) {
       const size = Math.max(H * 0.11, size0 * 0.985 ** k);
-      const near = aim && k < 40;
+      const near = aim && k < 25;
       const s = {
         pts, size,
-        x: near ? aim[0] + rand(-1, 1) * size * 0.6 : rand(0.02, 0.98) * W,
+        x: near ? aim[0] + rand(-1, 1) * size * 0.6 : k < 80 ? (part + rand(0.05, 0.95)) / 3 * W : rand(0.02, 0.98) * W,
         y: near ? aim[1] + rand(-1, 1) * size * 0.6 : rand(0.08, 0.95) * H,
         rot: d.spin ? rand(-0.5, 0.5) : 0,
         speed: rand(1.6, 2.6) * pick([-1, 1]),
@@ -575,6 +586,7 @@ export function layOut(W, H, d, players, time) {
       const poly = outline(s);
       if (keepOut.some((r) => overlaps(poly, r))) continue;
       shapes.push(s);
+      red[Math.max(0, Math.min(2, Math.floor(s.x / W * 3)))] += size * size;
       break;
     }
   }

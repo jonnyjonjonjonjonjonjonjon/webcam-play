@@ -12,11 +12,12 @@ import { butterflies } from './modes/butterflies.js';
 import { slice } from './modes/slice.js';
 import { asteroids } from './modes/asteroids.js';
 import { pinata } from './modes/pinata.js';
+import { avoid } from './modes/avoid.js';
 import { party } from './modes/party.js';
 import { filters } from './modes/filters.js';
 import { emojiSprite, clearSprites } from './modes/hitkit.js';
 
-const MODES = [makeStorm('snow'), makeStorm('confetti'), balloons, bubbles, paint, statue, butterflies, slice, asteroids, pinata, party, filters];
+const MODES = [makeStorm('snow'), makeStorm('confetti'), balloons, bubbles, paint, statue, butterflies, slice, asteroids, pinata, avoid, party, filters];
 const HOLD_MENU = 1.2;   // seconds a hand must hover to pick a tile
 // Canvas pixels per CSS pixel, sharpest first. Drops down the list if this computer
 // can't keep up. Games never notice: they always work in the sharpest size (W x H)
@@ -105,7 +106,7 @@ class App {
     const menu = !this.mode ? MODES : (this.mode.menu ? this.mode.menu() : null);
     if (menu) {
       const n = menu.length;
-      const cols = W / H > 1.3 ? (n > 9 ? 4 : 3) : (n > 8 ? 3 : 2);
+      const cols = W / H > 1.3 ? (n > 12 ? 5 : n > 9 ? 4 : 3) : (n > 8 ? 3 : 2);
       const rows = Math.ceil(n / cols);
       const areaTop = H * 0.24, areaH = H * 0.62;
       const gap = H * 0.03;
@@ -127,6 +128,7 @@ class App {
       const s = Math.max(70, H * 0.13);
       this.targets.push({ id: 'home', x: 0, y: 0, w: s, h: s, corner: 'home', hold: HOLD_CORNER });
       this.targets.push({ id: 'next', x: W - s, y: 0, w: s, h: s, corner: 'next', hold: HOLD_CORNER });
+      if (this.mode.hasMenu) this.targets.push({ id: 'options', x: s, y: 0, w: s, h: s, corner: 'options', hold: HOLD_CORNER });
       // Style buttons along the bottom (Filters: pick an animal, element, place...).
       const chips = this.mode.buttons ? this.mode.buttons() : null;
       if (chips && chips.length) {
@@ -165,6 +167,7 @@ class App {
       if (k === 'escape' || k === 'h') this.goHome();
       else if (/^[0-9]$/.test(k) && MODES[(+k + 9) % 10]) this.setMode(MODES[(+k + 9) % 10]); // 1–9, 0 = 10th
       else if (k === 'p') this.setMode(party);
+      else if (k === 'a') this.setMode(avoid);
       else if (k === 'c') { if (this.mode === filters) filters.home(this); else this.setMode(filters); }
       else if (k === ' ') { e.preventDefault(); this.fx.shockwave(this.W / 2, this.H / 2); }
       else if (k === 'm') { this.sfx.muted = !this.sfx.muted; this.say(this.sfx.muted ? 'Sound off' : 'Sound on'); }
@@ -195,6 +198,7 @@ class App {
     else if (t.chip) this.mode.choose(t.index, this);
     else if (t.corner === 'home') { if (!(this.mode && this.mode.home && this.mode.home(this))) this.goHome(); }
     else if (t.corner === 'next') this.nextMode();
+    else if (t.corner === 'options') this.mode.toggleMenu(this);
   }
 
   // Slow for a few seconds: draw fewer pixels. If that doesn't make it faster,
@@ -321,7 +325,7 @@ class App {
     this.drawBackground(scene);
     scene.draw(ctx, this);
     this.fx.draw(ctx);
-    this.drawHands();
+    if (!scene.hideHands) this.drawHands();
     if (this.targets.some((t) => t.item)) this.drawHome(this.mode ? this.mode.menuTitle || this.mode.title : 'Webcam Play');
     if (this.mode) this.drawCorners();
     if (this.targets.some((t) => t.chip)) this.drawChips();
@@ -492,7 +496,7 @@ class App {
       }
       ctx.fillStyle = '#fff';
       ctx.font = `${r * 0.95}px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif`;
-      ctx.fillText(t.corner === 'home' ? '🏠' : '⏭️', cx, cy + r * 0.05);
+      ctx.fillText({ home: '🏠', next: '⏭️', options: '⚙️' }[t.corner], cx, cy + r * 0.05);
     }
     ctx.restore();
   }

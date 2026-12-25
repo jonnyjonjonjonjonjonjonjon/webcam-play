@@ -28,9 +28,18 @@ balloons, bubbles and light using your whole body.
 | 🍉 Slice it | Fruit flies up: swipe fast to slice it. Leave the bombs and rotten fruit alone (they only make a silly mess). Every 40 seconds it switches between fruit, pumpkins and presents. |
 | ☄️ Asteroid swat | Rocks drift in from the sides. Hit them to smash them into smaller bits; the harder you swing, the further the bits fly. Gold ones are worth 5. |
 | 🪅 Piñata | Whack the swinging piñata until it cracks open, then catch the sweets that fall out. |
-| ⚠️ Danger Zone | Red shapes cover parts of the picture. Get every part of everybody out of them before 3, 2, 1 runs out, then the app takes a photo to show who made it. All clear goes up a level; anyone caught and the whole group drops a level. It never ends, and by level 9 the gaps are tight and the shapes move. ⚙️ (or **O**) pauses, with buttons for easier, harder and start over. The photo is only shown, never saved. |
+| ⚠️ Danger Zone | Red shapes cover parts of the picture. Get every part of everybody out of them before 3, 2, 1 runs out, then the app takes a photo to show who made it. All clear goes up a level; anyone caught and the whole group drops a level. It never ends, and by level 9 the gaps are tight and the shapes move. ⚙️ (or **O**) pauses, with buttons for easier, harder and start over. It can save every photo to a folder on the computer (see below). |
 | 🪩 Party visuals | Hands-free scenes that move with the music the laptop hears: Neon tunnel, Fireworks show, Levels and waveforms, Galaxy swirl. |
 | 🎭 Filters | A menu of 10 camera filters (see below). |
+
+### Saving Danger Zone photos
+
+1. Make a folder for them, for example on the desktop. (The browser doesn't allow the desktop itself, only a folder on it.)
+2. In Danger Zone, **click** ⚙️ and then **Save photos** with the mouse (or press **O**, then **5**), pick the folder and allow changes to it.
+3. From then on every round's photo is saved there by itself, with the red shapes, the level and the result.
+
+The folder is remembered. If the browser asks again after a restart, choose **Allow on every visit**.
+Click **Stop saving** in the same menu to turn it off. This needs Chrome or Edge.
 
 ### Filters
 
@@ -109,6 +118,7 @@ web server (`python3 -m http.server`) and go to `http://localhost:8000`.
 - `js/main.js`: app shell, home menu, hand-hover buttons, main loop. Lowers the drawing
   sharpness by itself on a slow computer, and goes back to the menu if a game crashes.
 - `js/fx.js`: spark bursts and clap shockwaves (`fx.push(obj)` applies them).
+- `js/photos.js`: saves photos into a folder the player picked (File System Access API), remembered in IndexedDB.
 - `js/beat.js`: music listening, shared by any music mode. `getMusic(app)` gives
   one `Music` instance: `start()` opens the microphone (or the demo beat),
   `update(dt)` each frame, then read `bass/mid/high/volume` (0..1, self-normalising),

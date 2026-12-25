@@ -3,6 +3,7 @@
 import { Tracker, Body } from './tracker.js';
 import { Sfx } from './audio.js';
 import { Fx } from './fx.js';
+import { PhotoFolder } from './photos.js';
 import { makeStorm } from './modes/storm.js';
 import { balloons } from './modes/balloons.js';
 import { bubbles } from './modes/bubbles.js';
@@ -37,6 +38,7 @@ class App {
     this.body = new Body(this.tracker);
     this.sfx = new Sfx();
     this.fx = new Fx(this);
+    this.photos = new PhotoFolder(); // where Danger Zone keeps its photos, if the player wants that
     this.mode = null;          // null = home menu
     this.view = 'video';       // video | silhouette | dark
     this.debug = false;
@@ -596,7 +598,13 @@ window.app = app; // handy for debugging
 const startEl = document.getElementById('start');
 const params = new URLSearchParams(location.search);
 
-function begin(useCamera) {
+let begun = false;
+async function begin(useCamera) {
+  if (begun) return;
+  begun = true;
+  // Start is a click, so it's the moment to get the photo folder of last time back.
+  // Before full screen, because the browser's question would close that again.
+  if (app.photos.state === 'ask' && navigator.userActivation?.isActive) await app.photos.reopen();
   startEl.classList.add('hidden');
   app.keepAwake();
   app.sfx.unlock();

@@ -59,6 +59,8 @@ export const dangerzone = {
     this.app = app;
     this.people = new People();
     this.menuOpen = false;
+    this.warned = false;
+    this.saved = '';
     this.seenMask = null;
     this.touching = [];
     this.bodyPart = 0;
@@ -85,7 +87,24 @@ export const dangerzone = {
       { icon: '🐢', label: 'Easier' },
       { icon: '🐇', label: 'Harder' },
       { icon: '🔄', label: 'Start over' },
+      { icon: '📁', label: this.app.photos.state === 'on' ? 'Stop saving' : 'Save photos' },
     ] : null;
+  },
+
+  buttonActive(i) { return i === 4 && this.app.photos.state === 'on'; },
+
+  // Browsers only open the folder window after a real click or key press, not a hand wave.
+  async togglePhotos(app) {
+    const { photos } = app;
+    if (photos.busy) return;
+    if (photos.state === 'on') { await photos.forget(); app.say('Photos are no longer saved'); }
+    else if (!photos.possible) app.say('Saving photos needs Chrome or Edge on a computer');
+    else if (!navigator.userActivation?.isActive) app.say('Click Save photos with the mouse, to choose a folder');
+    else if (await photos.reopen()) app.say('Photos will be saved again');
+    else if (navigator.userActivation.isActive && await photos.choose()) app.say(`Every photo will be saved in “${photos.dir.name}”`);
+    this.menuT = 0;
+    this.warned = false;
+    if (app.mode === this) app.layoutTargets();
   },
 
   toggleMenu(app) {
@@ -99,6 +118,7 @@ export const dangerzone = {
     this.menuT = 0;
     if (i === 1) this.setLevel(this.level - 1);
     else if (i === 2) this.setLevel(this.level + 1);
+    else if (i === 4) this.togglePhotos(app);
     else {
       if (i === 3) { this.setLevel(1); this.best = 0; }
       this.toggleMenu(app);
@@ -107,7 +127,7 @@ export const dangerzone = {
 
   key(k, app) {
     if (k === 'o') { this.toggleMenu(app); return true; }
-    if (this.menuOpen && /^[1-4]$/.test(k)) { this.choose(+k - 1, app); return true; }
+    if (this.menuOpen && /^[1-5]$/.test(k)) { this.choose(+k - 1, app); return true; }
     return false;
   },
 
@@ -153,7 +173,7 @@ export const dangerzone = {
       d.top = Math.max(0, Math.min(top, (d.top ?? top) + H * 0.02 * dt));
     }
     if (this.menuOpen) {
-      if ((this.menuT += dt) > MENU_TIME) this.toggleMenu(app);
+      if (!app.photos.busy && (this.menuT += dt) > MENU_TIME) this.toggleMenu(app);
       return;
     }
     this.t += dt;
@@ -312,6 +332,7 @@ export const dangerzone = {
     this.phase = 'photo';
     this.t = 0;
     this.told = false;
+    this.saved = '';
   },
 
   tell() {
@@ -325,6 +346,32 @@ export const dangerzone = {
       this.setLevel(this.level + 1);
       if (this.played % 5 === 0) silly.fanfare(sfx); else sfx.chime();
       for (const x of [0.2, 0.5, 0.8]) fx.burst(W * x, H * 0.3, { count: 40, speed: 650, size: 7, shape: 'rect', gravity: 500 });
+    }
+    this.savePhoto();
+  },
+
+  // Keeps the photo as shown: shapes, whoever was in them, level and result.
+  async savePhoto() {
+    const { photos } = this.app;
+    if (photos.state === 'off') return;
+    try {
+      if (photos.state !== 'on') throw new Error('the browser wants a new OK for the folder');
+      const W = this.photoW, H = this.photoH, c = document.createElement('canvas'), g = c.getContext('2d');
+      c.width = W; c.height = H;
+      g.drawImage(this.photo, 0, 0);
+      this.shapes.forEach((s, i) => this.drawShape(g, s, this.touching[i] ? 'caught' : 'safe', true));
+      if (this.caught) { g.globalAlpha = 0.75; g.drawImage(this.glow, ...this.glowAt); g.globalAlpha = 1; }
+      const result = this.caught ? 'caught' : 'all clear';
+      bigText(g, `Level ${this.played}: ${result}!`, W / 2, H * 0.95, H * 0.055, this.caught ? '#ff5c72' : '#3dffa2');
+      const d = new Date(), two = (n) => String(n).padStart(2, '0');
+      const when = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}.${two(d.getSeconds())}`;
+      await photos.save(c, `Danger Zone ${when} level ${this.played} ${result}.jpg`);
+      this.saved = '📁 Photo saved';
+    } catch (e) {
+      console.warn('photo not saved', e);
+      this.saved = '📁 Not saved';
+      if (!this.warned) this.app.say('Photo not saved: click ⚙️, then Save photos');
+      this.warned = true;
     }
   },
 
@@ -409,6 +456,7 @@ export const dangerzone = {
 
     if (t < 0.35) { ctx.fillStyle = `rgba(255,255,255,${1 - t / 0.35})`; ctx.fillRect(0, 0, W, H); }
     if (!this.told) { bigText(ctx, 'Did everyone make it?', W / 2, H * 0.93, H * 0.07); return; }
+    if (this.saved) bigText(ctx, this.saved, W * 0.89, H * 0.965, H * 0.032);
     const pop = 1 + Math.max(0, 0.25 - (t - SUSPENSE)) * 2;
     if (this.caught) {
       bigText(ctx, 'CAUGHT IN THE DANGER ZONE!', W / 2, H * 0.9, H * 0.09, '#ff5c72', { scale: pop });
@@ -427,11 +475,11 @@ export const dangerzone = {
   },
 
   // Red with warning stripes, see-through enough to spot your own arm behind it.
-  drawShape(ctx, s, look) {
+  drawShape(ctx, s, look, still = false) {
     const { H } = this.app;
     if (!this.stripes) this.stripes = ctx.createPattern(stripeTile(Math.round(H * 0.06)), 'repeat');
     const pts = outline(s, this.left());
-    const on = Math.sin(performance.now() / 70) > 0;
+    const on = still || Math.sin(performance.now() / 70) > 0; // blinks, except in a saved photo
     ctx.save();
     ctx.lineJoin = 'round';
     ctx.beginPath();

@@ -28,7 +28,7 @@ balloons, bubbles and light using your whole body.
 | 🍉 Slice it | Fruit flies up: swipe fast to slice it. Leave the bombs and rotten fruit alone (they only make a silly mess). Every 40 seconds it switches between fruit, pumpkins and presents. |
 | ☄️ Asteroid swat | Rocks drift in from the sides. Hit them to smash them into smaller bits; the harder you swing, the further the bits fly. Gold ones are worth 5. |
 | 🪅 Piñata | Whack the swinging piñata until it cracks open, then catch the sweets that fall out. |
-| 🚫 Avoid the red | Red shapes cover parts of the picture. Get every part of everybody out of them before 3, 2, 1 runs out, then the app takes a photo to show who made it. All clear goes up a level; anyone caught and the whole group drops a level. It never ends, and by level 9 the gaps are tight and the shapes move. ⚙️ (or **O**) pauses, with buttons for easier, harder and start over. The photo is only shown, never saved. |
+| ⚠️ Danger Zone | Red shapes cover parts of the picture. Get every part of everybody out of them before 3, 2, 1 runs out, then the app takes a photo to show who made it. All clear goes up a level; anyone caught and the whole group drops a level. It never ends, and by level 9 the gaps are tight and the shapes move. ⚙️ (or **O**) pauses, with buttons for easier, harder and start over. The photo is only shown, never saved. |
 | 🪩 Party visuals | Hands-free scenes that move with the music the laptop hears: Neon tunnel, Fireworks show, Levels and waveforms, Galaxy swirl. |
 | 🎭 Filters | A menu of 10 camera filters (see below). |
 
@@ -70,7 +70,7 @@ If there's no microphone, it plays a built-in demo beat instead.
 Party keys: **← →** change scene · **S** change style in Levels and waveforms ·
 **C** auto-change on/off · **B** swap between microphone and demo beat.
 
-Keyboard shortcuts: **H** home · **1–9, 0** pick a game · **A** avoid the red · **P** party visuals · **C** filters · **Space** shockwave ·
+Keyboard shortcuts: **H** home · **1–9, 0** pick a game · **Z** Danger Zone · **P** party visuals · **C** filters · **Space** shockwave ·
 **F** full screen · **M** sound on/off · **V** camera view (video, glowing
 silhouette, or dark) · **B** picture boost for dim rooms (brightness, noise, sharpness) on/off ·
 **D** debug overlay. Clicking the screen also makes a
@@ -128,6 +128,6 @@ web server (`python3 -m http.server`) and go to `http://localhost:8000`.
   depends on outside CDNs.
 
 URL options: `#snow`, `#confetti`, `#balloons`, `#bubbles`, `#paint`, `#statue`,
-`#butterflies`, `#slice`, `#asteroids`, `#pinata`, `#avoid`, `#party` open a game
+`#butterflies`, `#slice`, `#asteroids`, `#pinata`, `#dangerzone`, `#party` open a game
 directly; `?pose=lite` or `?pose=full` picks the body-tracking model (normally automatic); `?group` starts in big group mode (also the **G** key: the view is split into tiles to find up to 8 people, and a slow computer uses fewer tiles); `?people=6` sets the most people tracked; `?cpu` forces CPU tracking for testing; `?noworker` tracks on the page instead of in the background; `?sw` turns on the offline copy on localhost; `?demo` uses the demo beat instead of the microphone; `?cycle=30` changes party scene every 30 s; `?autostart` skips the start screen; `?mouse` skips the camera;
 `?nofs` skips full screen.

@@ -1,4 +1,4 @@
-// Avoid the red: red shapes appear over the camera picture. When 3, 2, 1 runs out
+// Danger Zone: red shapes appear over the camera picture. When 3, 2, 1 runs out
 // the app takes a photo; if any part of anybody is in the red, the whole group loses.
 // Clear goes up a level, caught goes down one, and it never ends.
 //
@@ -43,12 +43,12 @@ export function difficulty(level) {
   };
 }
 
-export const avoid = {
-  id: 'avoid',
-  title: 'Avoid the red',
-  icon: '🚫',
+export const dangerzone = {
+  id: 'dangerzone',
+  title: 'Danger Zone',
+  icon: '⚠️',
   color: RED,
-  hint: 'Stay out of the red when the countdown ends!',
+  hint: 'Stay out of the danger zones when the countdown ends!',
   hasMenu: true, // main.js shows the ⚙️ button
   best: 0,
 
@@ -352,7 +352,7 @@ export const avoid = {
     }
     if (this.phase !== 'count') return;
     const beats = this.left() / this.d.beat, n = Math.ceil(beats);
-    if (n > 3) bigText(ctx, 'Get out of the red!', W / 2, H * 0.18, H * 0.09);
+    if (n > 3) bigText(ctx, 'Get out of the danger zone!', W / 2, H * 0.18, H * 0.09);
     else if (n > 0) bigText(ctx, String(n), W / 2, H * 0.25, H * 0.24, n === 1 ? '#ffd60a' : '#fff', { scale: 1 + (beats - n + 1) * 0.35 });
   },
 
@@ -411,7 +411,7 @@ export const avoid = {
     if (!this.told) { bigText(ctx, 'Did everyone make it?', W / 2, H * 0.93, H * 0.07); return; }
     const pop = 1 + Math.max(0, 0.25 - (t - SUSPENSE)) * 2;
     if (this.caught) {
-      bigText(ctx, 'CAUGHT IN THE RED!', W / 2, H * 0.9, H * 0.09, '#ff5c72', { scale: pop });
+      bigText(ctx, 'CAUGHT IN THE DANGER ZONE!', W / 2, H * 0.9, H * 0.09, '#ff5c72', { scale: pop });
       bigText(ctx, this.played > 1 ? `Down to level ${this.level}` : 'Level 1 again, you can do it!', W / 2, H * 0.968, H * 0.042);
     } else {
       bigText(ctx, 'ALL CLEAR!', W / 2, H * 0.9, H * 0.09, '#3dffa2', { scale: pop });

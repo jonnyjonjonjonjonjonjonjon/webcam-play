@@ -3,6 +3,7 @@
 import { Tracker, Body } from './tracker.js';
 import { Sfx } from './audio.js';
 import { Fx } from './fx.js';
+import { PhotoFolder } from './photos.js';
 import { makeStorm } from './modes/storm.js';
 import { balloons } from './modes/balloons.js';
 import { bubbles } from './modes/bubbles.js';
@@ -12,12 +13,12 @@ import { butterflies } from './modes/butterflies.js';
 import { slice } from './modes/slice.js';
 import { asteroids } from './modes/asteroids.js';
 import { pinata } from './modes/pinata.js';
-import { avoid } from './modes/avoid.js';
+import { dangerzone } from './modes/dangerzone.js';
 import { party } from './modes/party.js';
 import { filters } from './modes/filters.js';
 import { emojiSprite, clearSprites } from './modes/hitkit.js';
 
-const MODES = [makeStorm('snow'), makeStorm('confetti'), balloons, bubbles, paint, statue, butterflies, slice, asteroids, pinata, avoid, party, filters];
+const MODES = [makeStorm('snow'), makeStorm('confetti'), balloons, bubbles, paint, statue, butterflies, slice, asteroids, pinata, dangerzone, party, filters];
 const HOLD_MENU = 1.2;   // seconds a hand must hover to pick a tile
 // Canvas pixels per CSS pixel, sharpest first. Drops down the list if this computer
 // can't keep up. Games never notice: they always work in the sharpest size (W x H)
@@ -37,6 +38,7 @@ class App {
     this.body = new Body(this.tracker);
     this.sfx = new Sfx();
     this.fx = new Fx(this);
+    this.photos = new PhotoFolder(); // where Danger Zone keeps its photos, if the player wants that
     this.mode = null;          // null = home menu
     this.view = 'video';       // video | silhouette | dark
     this.debug = false;
@@ -167,7 +169,7 @@ class App {
       if (k === 'escape' || k === 'h') this.goHome();
       else if (/^[0-9]$/.test(k) && MODES[(+k + 9) % 10]) this.setMode(MODES[(+k + 9) % 10]); // 1–9, 0 = 10th
       else if (k === 'p') this.setMode(party);
-      else if (k === 'a') this.setMode(avoid);
+      else if (k === 'z') this.setMode(dangerzone);
       else if (k === 'c') { if (this.mode === filters) filters.home(this); else this.setMode(filters); }
       else if (k === ' ') { e.preventDefault(); this.fx.shockwave(this.W / 2, this.H / 2); }
       else if (k === 'm') { this.sfx.muted = !this.sfx.muted; this.say(this.sfx.muted ? 'Sound off' : 'Sound on'); }
@@ -596,7 +598,13 @@ window.app = app; // handy for debugging
 const startEl = document.getElementById('start');
 const params = new URLSearchParams(location.search);
 
-function begin(useCamera) {
+let begun = false;
+async function begin(useCamera) {
+  if (begun) return;
+  begun = true;
+  // Start is a click, so it's the moment to get the photo folder of last time back.
+  // Before full screen, because the browser's question would close that again.
+  if (app.photos.state === 'ask' && navigator.userActivation?.isActive) await app.photos.reopen();
   startEl.classList.add('hidden');
   app.keepAwake();
   app.sfx.unlock();

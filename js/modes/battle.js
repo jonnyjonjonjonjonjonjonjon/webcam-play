@@ -522,7 +522,7 @@ export const battle = {
   drawGloves(ctx) {
     const { H, body } = this.app, full = this.power >= 1;
     for (const h of body.hands) {
-      const r = H * (0.035 + this.power * 0.02) * (full ? 1 + Math.sin(this.t * 12) * 0.12 : 1);
+      const r = H * (0.024 + this.power * 0.014) * (full ? 1 + Math.sin(this.t * 12) * 0.12 : 1);
       ctx.save();
       ctx.translate(h.x, h.y);
       const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 2);

@@ -8,6 +8,7 @@ export const paint = {
   icon: '🌈',
   color: '#b5179e',
   hint: 'Move to paint with light. Clap to wipe it clean!',
+  handLights: true,
   videoDim: 0.75,
 
   init(app) {

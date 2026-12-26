@@ -24,6 +24,7 @@ export const slice = {
   icon: '🍉',
   color: '#06d6a0',
   hint: 'Swipe fast to slice! Leave the bombs 💣 and rotten fruit alone.',
+  handLights: true,
 
   init(app) {
     this.app = app;

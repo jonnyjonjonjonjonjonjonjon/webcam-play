@@ -384,12 +384,19 @@ class App {
     ctx.drawImage(this.silCanvas, body.ox, body.oy, body.dw, body.dh);
   }
 
+  // A small light on each hand: always in menus and in games played with the hands
+  // (handLights). In other games it only fades in as a hand gets close to a button,
+  // so people can still see what they're pointing at.
   drawHands() {
     const { ctx, H } = this;
+    const always = !this.mode || this.mode.handLights || this.targets.some((t) => t.item);
+    const r = H * 0.02;
     for (const h of this.body.hands) {
       if (h.mouse) continue;
-      const r = H * 0.03;
+      const alpha = always ? 1 : this.nearButton(h);
+      if (alpha <= 0) continue;
       ctx.save();
+      ctx.globalAlpha = alpha;
       // White inside deeper blue, to stand out against bright and dark rooms alike.
       const g = ctx.createRadialGradient(h.x, h.y, 0, h.x, h.y, r * 2);
       g.addColorStop(0, 'rgba(255,255,255,1)');
@@ -400,6 +407,15 @@ class App {
       ctx.beginPath(); ctx.arc(h.x, h.y, r * 2, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
+  }
+
+  // 1 with a hand on a button, fading to 0 a short way from it.
+  nearButton(h) {
+    let d = Infinity;
+    for (const t of this.targets) {
+      d = Math.min(d, Math.hypot(Math.max(t.x - h.x, 0, h.x - t.x - t.w), Math.max(t.y - h.y, 0, h.y - t.y - t.h)));
+    }
+    return Math.max(0, 1 - d / (this.H * 0.12));
   }
 
   // The glowing heading, drawn once and kept: a blur this size is slow every frame.

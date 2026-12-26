@@ -8,6 +8,7 @@ export const bubbles = {
   icon: '🫧',
   color: '#80ffdb',
   hint: 'Pop the bubbles! Wave near them to make them wobble.',
+  handLights: true,
 
   init(app) {
     this.app = app;

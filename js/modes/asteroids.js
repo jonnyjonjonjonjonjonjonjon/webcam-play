@@ -13,6 +13,7 @@ export const asteroids = {
   icon: '☄️',
   color: '#ff8c1a',
   hint: 'Swat the asteroids! Swing hard to smash them to bits.',
+  handLights: true,
 
   init(app) {
     this.app = app;

@@ -567,10 +567,18 @@ class App {
     ctx.fillStyle = '#ff0';
     for (const h of this.body.hands) { ctx.beginPath(); ctx.arc(h.x, h.y, 10, 0, Math.PI * 2); ctx.fill(); }
     ctx.font = `${H * 0.025}px monospace`;
-    ctx.fillStyle = '#fff';
     ctx.textAlign = 'left';
     const t = this.tracker;
-    ctx.fillText(`camera ${t.video.videoWidth}x${t.video.videoHeight}  screen ${this.W}x${this.H}  light ${(t.picture.light * 100).toFixed(0)}% ${t.picture.auto ? `x${t.picture.gain.toFixed(2)} g${t.picture.gamma.toFixed(2)}${t.picture.broken ? ' plain' : ''}` : 'plain'}  fps ${this.fps.toFixed(0)}  tracking ${t.trackFps.toFixed(0)}  model ${t.poseModel || "-"} ${t.group ? "group " : ""}tiles ${t.grid || "-"} ${t.delegate || ""} ${t.engine ? t.engine.kind : ""} ${(t.poseMs || 0).toFixed(0)}ms  people ${this.body.peopleCount}/${t.numPoses}  ${t.status}`, 10, H - 14);
+    // What the person finder sees: green counts as a person, grey doesn't.
+    for (const b of t.spots) {
+      const [x, y] = this.body.toScreen(b.x, b.y);
+      ctx.fillStyle = ctx.strokeStyle = b.person ? '#3dffa2' : '#999';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(x, y, b.w * this.body.dw, b.h * this.body.dh);
+      ctx.fillText(`${Math.round(b.score * 100)}%`, x + 6, Math.max(y, 0) + H * 0.03);
+    }
+    ctx.fillStyle = '#fff';
+    ctx.fillText(`camera ${t.video.videoWidth}x${t.video.videoHeight}  screen ${this.W}x${this.H}  light ${(t.picture.light * 100).toFixed(0)}% ${t.picture.auto ? `x${t.picture.gain.toFixed(2)} g${t.picture.gamma.toFixed(2)}${t.picture.broken ? ' plain' : ''}` : 'plain'}  fps ${this.fps.toFixed(0)}  tracking ${t.trackFps.toFixed(0)}  model ${t.poseModel || "-"} ${t.group ? "group " : ""}tiles ${t.grid || "-"} ${t.delegate || ""} ${t.engine ? t.engine.kind : ""} ${(t.poseMs || 0).toFixed(0)}ms  people ${this.body.peopleCount}/${t.numPoses}  finder ${t.spotMs >= 0 ? `${t.spotMs.toFixed(0)}ms` : 'off'}  ${t.status}`, 10, H - 14);
     const trouble = [t.restarts && `tracking restarted ${t.restarts}x (${t.lastBreak})`, this.lastError].filter(Boolean).join('  ');
     if (trouble) { ctx.fillStyle = '#ff8fab'; ctx.fillText(trouble.slice(0, 160), 10, H - 14 - H * 0.03); }
     ctx.restore();

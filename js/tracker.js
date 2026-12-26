@@ -85,6 +85,7 @@ export class Tracker {
     this.claps = [];         // clap events since last read: {u, v}
     this.faces = [];
     this.meshes = [];
+    this.spots = [];         // the person finder's boxes, for the debug view: {x, y, w, h, score, person}
   }
 
   setStatus(s) {
@@ -177,7 +178,7 @@ export class Tracker {
     this.healthy = 0;
     this.answered = false;
     const people = Math.max(1, Math.min(10, +QS.get('people') || 8));
-    const opts = { group: this.group, people, pose: QS.get('pose'), cpu: QS.has('cpu') || this.crashes === 2, firstId: this.nextId };
+    const opts = { group: this.group, people, pose: QS.get('pose'), cpu: QS.has('cpu') || this.crashes === 2, nospot: QS.has('nospot'), firstId: this.nextId };
     const onPage = this.crashes >= 3 || QS.has('noworker') || typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined';
     if (onPage) this.startOnPage(opts); else this.startWorker(opts);
   }
@@ -278,6 +279,7 @@ export class Tracker {
     this.claps.push(...r.claps);
     this.faces = r.faces;
     this.meshes = r.meshes;
+    this.spots = r.spots;
     if (this.nextSnap) {
       if (this.snap) this.snap.close();
       this.snap = this.nextSnap;
@@ -285,7 +287,7 @@ export class Tracker {
     }
     this.picture.measure(r.framePx, r.now, r.mask, r.gw);
     this.nextId = r.nextId;
-    Object.assign(this, { poseModel: r.info.poseModel, grid: r.info.grid, numPoses: r.info.numPoses, poseMs: r.info.poseMs, delegate: r.info.delegate, meshReady: r.info.meshReady, trackCost: r.info.cost });
+    Object.assign(this, { poseModel: r.info.poseModel, grid: r.info.grid, numPoses: r.info.numPoses, poseMs: r.info.poseMs, delegate: r.info.delegate, meshReady: r.info.meshReady, trackCost: r.info.cost, spotMs: r.info.spotMs });
     if (this.lastResult) this.trackFps = this.trackFps * 0.9 + (1000 / Math.max(1, r.now - this.lastResult)) * 0.1;
     this.lastResult = r.now;
   }

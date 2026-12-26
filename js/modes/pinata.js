@@ -14,6 +14,7 @@ export const pinata = {
   icon: '🪅',
   color: '#ff4d6d',
   hint: 'Whack the piñata! Hit it hard to crack it open.',
+  handLights: true,
 
   init(app) {
     this.app = app;

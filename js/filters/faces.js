@@ -354,10 +354,50 @@ export function makeFaceSwap() {
   return {
     id: 'faceswap', title: 'Face swap', icon: '🔄', color: '#c77dff',
     faces: true, mesh: true, snap: true,
-    hint: 'Sit or stand next to someone and swap faces! Clap to switch who gets whose.',
+    hint: 'Get together and swap faces (up to 10)! Clap or click to shuffle them.',
     videoDim: 0,
-    init(app) { this.app = app; this.rot = 0; this.off = document.createElement('canvas'); this.offCtx = this.off.getContext('2d'); },
-    onShockwave() { this.rot++; this.app.sfx.select(); },
+    init(app) { this.app = app; this.rot = 0; this.perm = new Map(); this.off = document.createElement('canvas'); this.offCtx = this.off.getContext('2d'); },
+    // Clap or click: everyone gets a different face from before.
+    onShockwave() { this.shuffle(); this.app.sfx.select(); },
+    shuffle() {
+      const ids = this.app.tracker.meshes.map((m) => m.id);
+      const old = this.perm;
+      let best = null;
+      for (let tries = 0; tries < 30; tries++) {
+        const p = derangement(ids);
+        if (!p) break;
+        // prefer an order where nobody keeps the face they had
+        const same = ids.filter((id) => old.get(id) === p.get(id)).length;
+        if (!best || same < best.same) best = { p, same };
+        if (!same) break;
+      }
+      if (best) this.perm = best.p;
+      this.rot++;
+    },
+    // Who gets whose face: keeps the current order, fixing it up when people come and go.
+    pairs(meshes) {
+      const ids = meshes.map((m) => m.id), have = new Set(ids);
+      const p = new Map();
+      for (const [d, sr] of this.perm) if (have.has(d) && have.has(sr) && d !== sr) p.set(d, sr);
+      const used = new Set(p.values());
+      const free = ids.filter((id) => !used.has(id));
+      for (const d of ids) {
+        if (p.has(d)) continue;
+        // hand out the unused faces, never your own
+        let k = free.findIndex((sr) => sr !== d);
+        if (k < 0) {
+          // only your own face is left: trade with someone else
+          const other = ids.find((o) => o !== d && p.has(o));
+          if (other === undefined) { p.set(d, d); free.splice(free.indexOf(d), 1); continue; }
+          p.set(d, p.get(other)); p.set(other, d); free.splice(free.indexOf(d), 1);
+          continue;
+        }
+        p.set(d, free[k]); free.splice(k, 1);
+      }
+      if (p.size !== this.perm.size || [...p].some(([d, sr]) => this.perm.get(d) !== sr)) { this.perm = p; this.rot++; }
+      const at = new Map(ids.map((id, i) => [id, i]));
+      return ids.map((d, i) => [at.get(p.get(d)), i]);
+    },
     update(dt, app, ppl) { this.ppl = ppl.filter((p) => p.face); },
     drawWarped: drawWarpedImpl,
     draw(ctx, app) {
@@ -380,11 +420,9 @@ export function makeFaceSwap() {
         say(ctx, 'Get a friend in to swap faces!', app.W / 2, app.H * 0.12, app.H * 0.045);
         return;
       }
-      const n = meshes.length;
-      if (n < 2) return;
-      const shift = 1 + (this.rot % (n - 1));
-      for (let i = 0; i < n; i++) {
-        const dst = meshes[i], src = meshes[(i + shift) % n];
+      if (meshes.length < 2) return;
+      for (const [si, di] of this.pairs(meshes.map((f) => f.m))) {
+        const dst = meshes[di], src = meshes[si];
         paste(ctx, app, this, src, dst, fitAffine(MATCH.map(src.P), MATCH.map(dst.P)));
       }
     },
@@ -398,19 +436,29 @@ function drawWarpedImpl(ctx, app) {
   if (!meshes.length) return;
   if (!warp.ready) warp.setup(meshes[0].pts);
   // The screen draws more often than faces are measured: reuse the last warp until there's news.
-  const n = meshes.length, news = [this.rot, app.W, app.H].join();
+  const n = meshes.length;
+  const pairs = n > 1 ? this.pairs(meshes) : null;
+  const news = [this.rot, app.W, app.H].join();
   if (this.drawn !== t.snap || this.drawnFor !== news) {
     this.drawn = t.snap; this.drawnFor = news;
     warp.begin(app.W, app.H, t.snap);
     const toScreen = (u, v) => b.toScreen(u, v);
     if (n === 1) warp.face(meshes[0].pts, meshes[0].pts, toScreen, true);
-    else {
-      const shift = 1 + (this.rot % (n - 1));
-      for (let i = 0; i < n; i++) warp.face(meshes[(i + shift) % n].pts, meshes[i].pts, toScreen);
-    }
+    else for (const [si, di] of pairs) warp.face(meshes[si].pts, meshes[di].pts, toScreen);
   }
   ctx.drawImage(warp.canvas, 0, 0);
   if (n === 1) say(ctx, 'Get a friend in to swap faces!', app.W / 2, app.H * 0.12, app.H * 0.045);
+}
+
+// A random order where nobody gets their own face back (a Map of id -> id).
+function derangement(ids) {
+  if (ids.length < 2) return null;
+  for (let tries = 0; tries < 100; tries++) {
+    const a = ids.slice();
+    for (let i = a.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [a[i], a[j]] = [a[j], a[i]]; }
+    if (a.every((v, i) => v !== ids[i])) return new Map(ids.map((id, i) => [id, a[i]]));
+  }
+  return new Map(ids.map((id, i) => [id, ids[(i + 1) % ids.length]]));
 }
 
 function drawSnap(g, app) {

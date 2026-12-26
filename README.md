@@ -60,7 +60,7 @@ press its number key (**1–9**), or **clap** to step to the next one.
 | 🏝️ Magic places | You're cut out and put in space, under the sea, on a desert island, in dino land or snowy mountains. Clap to travel. |
 | 🔮 Kaleidoscope | The picture folded into a spinning pattern; it spins faster when you move. Clap for more mirrors. |
 | 🪞 Mirror twins | Half the picture folded onto the other half. Clap to change the fold. |
-| 🔄 Face swap | Faces swap between people standing side by side. On your own, your face goes upside down. |
+| 🔄 Face swap | Faces swap around between everyone in view (up to 10). Clap or click to shuffle them into a new order; nobody gets their own face back. On your own, your face goes upside down. |
 
 Face filters find faces from the body tracker, so they work from a couple of metres back,
 but they look best when people are fairly close to the camera.

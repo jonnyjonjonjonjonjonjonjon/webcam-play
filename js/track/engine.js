@@ -49,6 +49,8 @@ const LADDER = [
 ];
 const KEEP_LOST = 4000;   // ms a person who drops out is remembered, so they get their id back
 const TILE_OVERLAP = 0.3; // each tile is this much bigger than its share, so people on a seam are whole in one
+const MAX_FACES = 10;    // face swap: most faces followed at once
+const MESH_KEEP = 700;   // ms a face mesh is kept between measurements (crowds take turns)
 
 // One Euro filter: smooths jitter when still, but follows fast moves with little lag.
 // (Casiez et al. 2012.) Works on normalised camera coordinates.
@@ -647,15 +649,25 @@ export class TrackEngine {
     if (!this.meshCanvas) { this.meshCanvas = makeCanvas(256, 256); this.meshCtx = this.meshCanvas.getContext('2d'); }
     const c = this.meshCanvas, g = this.meshCtx;
     const regions = [];
-    for (const m of this.meshes) if (now - m.lastSeen < 300) regions.push({ id: m.id, cx: m.cx, cy: m.cy, w: m.w });
+    for (const m of this.meshes) if (now - m.lastSeen < MESH_KEEP) regions.push({ id: m.id, cx: m.cx, cy: m.cy, w: m.w, seen: m.lastSeen });
     for (const f of this.faces) {
       if (now - f.lastSeen > 300) continue;
       const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
       if (regions.some((r) => Math.hypot((r.cx - cx) * vw, (r.cy - cy) * vh) < Math.max(r.w, f.w) * vw * 0.6)) continue;
-      regions.push({ id: null, cx, cy, w: f.w * 1.1 });
+      regions.push({ id: null, cx, cy, w: f.w * 1.1, seen: -1 });
     }
+    // Up to 10 faces. Each mesh costs a few milliseconds, so with a crowd only the
+    // ones measured longest ago are redone this frame (new faces first); the rest
+    // keep their last mesh for a moment.
+    regions.sort((a, b) => a.seen - b.seen);
+    regions.length = Math.min(regions.length, MAX_FACES);
+    const per = this.meshEach || 6;
+    const budget = Math.max(3, Math.min(MAX_FACES, Math.floor(36 / per)));
     const next = [];
+    let done = 0;
     for (const r of regions) {
+      if (done >= budget && r.id !== null) { const old = this.meshes.find((m) => m.id === r.id); if (old) next.push(old); continue; }
+      done++;
       const side = Math.max(48, r.w * vw * 2.2);
       const rx = (1 - r.cx) * vw - side / 2, ry = r.cy * vh - side / 2;
       g.clearRect(0, 0, 256, 256);
@@ -676,8 +688,9 @@ export class TrackEngine {
       if (m.id === null) m.id = this.nextMeshId++;
       next.push(m);
     }
-    this.meshes = next.filter((m) => now - m.lastSeen < 300);
+    this.meshes = next.filter((m) => now - m.lastSeen < MESH_KEEP);
     const ms = performance.now() - t0;
+    if (done) this.meshEach = this.meshEach ? this.meshEach * 0.8 + (ms / done) * 0.2 : ms / done;
     this.meshMs = this.meshMs ? this.meshMs * 0.8 + ms * 0.2 : ms;
   }
 
@@ -754,7 +767,7 @@ export class TrackEngine {
       }
     }
     for (const p of prev) { if (p.taken) delete p.taken; else next.push(p); }
-    this.faces = next;
+    this.faces = next.sort((a, b) => b.lastSeen - a.lastSeen || b.w - a.w).slice(0, MAX_FACES + 2);
     const ms = performance.now() - t0;
     this.faceMs = this.faceMs ? this.faceMs * 0.8 + ms * 0.2 : ms;
   }

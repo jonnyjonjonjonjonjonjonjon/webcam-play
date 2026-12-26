@@ -42,6 +42,7 @@ export class Tracker {
     this.clearResults();
     this.wantFaces = false;  // set by face filters, see engine.js
     this.wantMesh = false;
+    this.wantAll = false;    // set by games that must know everybody in view (slower with several people)
     this.wantSnap = false;   // keep the exact picture each result was measured on
     this.snap = null;        // the (cleaned-up, unmirrored) picture the latest results were measured on
     this.nextSnap = null;    // ...and the one being measured now
@@ -191,7 +192,7 @@ export class Tracker {
       track: async (now) => {
         const [frame] = await Promise.all([createImageBitmap(this.video), this.takeSnap()]);
         if (this.engine !== engine) { frame.close(); return; }
-        worker.postMessage({ type: 'frame', frame, now, wants: { faces: this.wantFaces, mesh: this.wantMesh } }, [frame]);
+        worker.postMessage({ type: 'frame', frame, now, wants: { faces: this.wantFaces, mesh: this.wantMesh, all: this.wantAll } }, [frame]);
       },
       group: (on) => worker.postMessage({ type: 'group', on }),
       close: () => worker.terminate(),
@@ -216,7 +217,7 @@ export class Tracker {
       engine.close = () => e.close();
       engine.group = (on) => e.setGroupMode(on);
       engine.track = async (now) => {
-        e.wantFaces = this.wantFaces; e.wantMesh = this.wantMesh;
+        e.wantFaces = this.wantFaces; e.wantMesh = this.wantMesh; e.wantAll = this.wantAll;
         await this.takeSnap();
         if (this.engine !== engine) return;
         const r = await e.process(this.video, now);
@@ -287,7 +288,7 @@ export class Tracker {
     }
     this.picture.measure(r.framePx, r.now, r.mask, r.gw);
     this.nextId = r.nextId;
-    Object.assign(this, { poseModel: r.info.poseModel, grid: r.info.grid, numPoses: r.info.numPoses, poseMs: r.info.poseMs, delegate: r.info.delegate, meshReady: r.info.meshReady, trackCost: r.info.cost, spotMs: r.info.spotMs });
+    Object.assign(this, { poseModel: r.info.poseModel, grid: r.info.grid, numPoses: r.info.numPoses, poseMs: r.info.poseMs, delegate: r.info.delegate, meshReady: r.info.meshReady, trackCost: r.info.cost, spotMs: r.info.spotMs, closeUps: r.info.closeUps });
     if (this.lastResult) this.trackFps = this.trackFps * 0.9 + (1000 / Math.max(1, r.now - this.lastResult)) * 0.1;
     this.lastResult = r.now;
   }

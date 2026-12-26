@@ -28,7 +28,7 @@ balloons, bubbles and light using your whole body.
 | 🍉 Slice it | Fruit flies up: swipe fast to slice it. Leave the bombs and rotten fruit alone (they only make a silly mess). Every 40 seconds it switches between fruit, pumpkins and presents. |
 | ☄️ Asteroid swat | Rocks drift in from the sides. Hit them to smash them into smaller bits; the harder you swing, the further the bits fly. Gold ones are worth 5. |
 | 🪅 Piñata | Whack the swinging piñata until it cracks open, then catch the sweets that fall out. |
-| ⚠️ Danger Zone | Red shapes cover parts of the picture. Get every part of everybody out of them before 3, 2, 1 runs out, then the app takes a photo to show who made it. All clear goes up a level; anyone caught and the whole group drops a level. It never ends, and by level 9 the gaps are tight and the shapes move. ⚙️ (or **O**) pauses, with buttons for easier, harder and start over. It can save every photo to a folder on the computer (see below). |
+| ⚠️ Danger Zone | Hold a hand up to join; anyone else in the room counts as furniture. Red shapes cover parts of the picture. Get every part of everybody out of them before 3, 2, 1 runs out, then the app takes a photo to show who made it. All clear goes up a level; anyone caught and the whole group drops a level. It never ends, and by level 9 the gaps are tight and the shapes move. ⚙️ (or **O**) pauses, with buttons for easier, harder, start over and picking who plays again. It can save every photo to a folder on the computer (see below). |
 | 🦸 Hero battle | King Krackle, a one-eyed crystal storm giant, is attacking! Punch and kick him, and swat his lightning balls away with your hands. When the hero power bar is full, clap or hold both hands up for a mega blast. Nobody can lose: a zap only costs some power. He comes back tougher each round. |
 | 🪩 Party visuals | Hands-free scenes that move with the music the laptop hears: Neon tunnel, Fireworks show, Levels and waveforms, Galaxy swirl. |
 | 🎭 Filters | A menu of 10 camera filters (see below). |
@@ -118,6 +118,8 @@ web server (`python3 -m http.server`) and go to `http://localhost:8000`.
   skeleton models can both see a person in a sofa, so a person finder (EfficientDet) looks
   a few times a second and only what it agrees with counts. Press **D** to see its boxes:
   green counts as a person, grey doesn't.
+- `js/track/closeup.js`: gives people the skeleton tracker misses a tracker of their own, for games that set
+  `tracker.wantAll` (Danger Zone).
 - `sw.js`: keeps a copy of the app on the computer, so it opens fast and works offline.
   If a file in `models`, `vendor` or `fonts` changes, raise the number in `BIG` there.
 - `js/main.js`: app shell, home menu, hand-hover buttons, main loop. Lowers the drawing
@@ -136,6 +138,8 @@ web server (`python3 -m http.server`) and go to `http://localhost:8000`.
 - `js/modes/stillness.js`: shared by the Stillness games: per-person wobble
   (body speed in shoulder-widths per second), landing spots, silly sounds.
   Press **D** in those games to see each person's wobble number when tuning.
+- `js/modes/roster.js`: who is playing and who is just in the room (Danger Zone): joining with a raised hand,
+  following players, and telling whose part of the body mask is whose.
 - `js/modes/hitkit.js`: shared bits for the hitting games (swipe trails, hit sounds,
   pop-up words, score badge, screen shake, emoji sprites).
 - `js/modes/*.js`: one file per game. A mode has `init`, `update(dt, app)`, `draw(ctx)`.

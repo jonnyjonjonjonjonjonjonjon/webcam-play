@@ -594,7 +594,7 @@ class App {
       ctx.fillText(`${Math.round(b.score * 100)}%`, x + 6, Math.max(y, 0) + H * 0.03);
     }
     ctx.fillStyle = '#fff';
-    ctx.fillText(`camera ${t.video.videoWidth}x${t.video.videoHeight}  screen ${this.W}x${this.H}  light ${(t.picture.light * 100).toFixed(0)}% ${t.picture.auto ? `x${t.picture.gain.toFixed(2)} g${t.picture.gamma.toFixed(2)}${t.picture.broken ? ' plain' : ''}` : 'plain'}  fps ${this.fps.toFixed(0)}  tracking ${t.trackFps.toFixed(0)}  model ${t.poseModel || "-"} ${t.group ? "group " : ""}tiles ${t.grid || "-"} ${t.delegate || ""} ${t.engine ? t.engine.kind : ""} ${(t.poseMs || 0).toFixed(0)}ms  people ${this.body.peopleCount}/${t.numPoses}  finder ${t.spotMs >= 0 ? `${t.spotMs.toFixed(0)}ms` : 'off'}  ${t.status}`, 10, H - 14);
+    ctx.fillText(`camera ${t.video.videoWidth}x${t.video.videoHeight}  screen ${this.W}x${this.H}  light ${(t.picture.light * 100).toFixed(0)}% ${t.picture.auto ? `x${t.picture.gain.toFixed(2)} g${t.picture.gamma.toFixed(2)}${t.picture.broken ? ' plain' : ''}` : 'plain'}  fps ${this.fps.toFixed(0)}  tracking ${t.trackFps.toFixed(0)}  model ${t.poseModel || "-"} ${t.group ? "group " : ""}tiles ${t.grid || "-"} ${t.delegate || ""} ${t.engine ? t.engine.kind : ""} ${(t.poseMs || 0).toFixed(0)}ms  people ${this.body.peopleCount}/${t.numPoses}${t.closeUps ? ` (${t.closeUps} close-up)` : ''}  finder ${t.spotMs >= 0 ? `${t.spotMs.toFixed(0)}ms` : 'off'}  ${t.status}`, 10, H - 14);
     const trouble = [t.restarts && `tracking restarted ${t.restarts}x (${t.lastBreak})`, this.lastError].filter(Boolean).join('  ');
     if (trouble) { ctx.fillStyle = '#ff8fab'; ctx.fillText(trouble.slice(0, 160), 10, H - 14 - H * 0.03); }
     ctx.restore();

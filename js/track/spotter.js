@@ -24,7 +24,7 @@ export const SPOT_MIN = MAYBE;
 const KEEP_BOX = 1000;    // ms a person's box stays after the spotter last saw them
 const KEEP_BODY = 2500;   // ms a skeleton keeps counting after the spotter last agreed
 
-const BONES = [[0, 0], [11, 12], [11, 23], [12, 24], [23, 24], [11, 13], [13, 15], [15, 19], [12, 14], [14, 16], [16, 20], [23, 25], [25, 27], [27, 31], [24, 26], [26, 28], [28, 32]];
+export const BONES = [[0, 0], [11, 12], [11, 23], [12, 24], [23, 24], [11, 13], [13, 15], [15, 19], [12, 14], [14, 16], [16, 20], [23, 25], [25, 27], [27, 31], [24, 26], [26, 28], [28, 32]];
 
 const overlap = (a, b) => {
   const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);

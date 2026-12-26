@@ -7,7 +7,7 @@
 // Messages out: {type:'loaded'} {type:'result', r} {type:'broken', reason}
 //
 // In big group mode it starts helpers: this same file again, each tracking up to 4 tiles.
-// Another helper runs the person finder (spotter.js).
+// Another helper runs the person finder (spotter.js), another the close-ups (closeup.js).
 // Helper messages in: {type:'tiles', opts, kind, count, n} {type:'tile', slot, frame, now, n}
 //                     {type:'spotter', n} {type:'spot', frame, now, n}
 // and out: {n, answer} or {type:'broken', reason}
@@ -40,6 +40,7 @@ self.onmessage = async ({ data }) => {
       const { frame, now, wants } = data;
       engine.wantFaces = wants.faces;
       engine.wantMesh = wants.mesh;
+      engine.wantAll = wants.all;
       const r = await engine.process(frame, now);
       const list = [r.mask.buffer, r.motion.buffer, r.fineMask.buffer, r.framePx.buffer, ...r.persons.map((p) => p.d.buffer)];
       frame.close();

@@ -2,6 +2,9 @@
 // the app takes a photo; if any part of anybody is in the red, the whole group loses.
 // Clear goes up a level, caught goes down one, and it never ends.
 //
+// First everyone who wants to play holds a hand up. Anybody else in the room counts as
+// furniture (see roster.js).
+//
 // Each level starts by choosing a safe spot for every player, sized to that player,
 // and only then fills the rest with shapes. So there is always a way through, and
 // "harder" mostly means that the safe spots get tighter.
@@ -10,17 +13,21 @@
 // (tracker.snap), so what the photo shows is exactly what counted.
 
 import { rand, pick } from '../fx.js';
-import { People, bigText, silly } from './stillness.js';
+import { People, bigText, silly, EMOJI_FONT } from './stillness.js';
+import { Roster } from './roster.js';
 
 const RED = '#ff1f3d';
 const PERSON = 0.6 * 255;   // body mask above this is surely a person
 const MIN_CELLS = 6;        // smallest solid patch of body that counts (about two fingers)
-const LIMBS = [[11, 13], [13, 15], [15, 19], [12, 14], [14, 16], [16, 20], [23, 25], [25, 27], [24, 26], [26, 28]]; // arms, hands, legs
+const LIMBS = [[11, 13], [13, 15], [15, 19], [12, 14], [14, 16], [16, 20], [23, 25], [25, 27], [24, 26], [26, 28],
+  [7, 8], [11, 12], [23, 24], [11, 23], [12, 24]]; // arms, hands, legs, then head and trunk
 const NOBODY = 0.004;       // less of the picture than this is a person: nobody is there
 const PHOTO_LIMIT = 1.5;    // seconds to wait for the photo before trying the level again
 const SUSPENSE = 1.1;       // photo on show before the verdict
 const CLEAR_TIME = 4.2, CAUGHT_TIME = 6.5;
 const MENU_TIME = 15;       // an untouched menu closes by itself
+const LAST_CALL = 5;        // seconds after the last player joined before the game starts
+const AWAY = 15;            // seconds without any player before asking who's playing again
 const TOP_LEVEL = 99;
 
 const mix = (a, b, k) => a + (b - a) * Math.max(0, Math.min(1, k));
@@ -58,6 +65,7 @@ export const dangerzone = {
   init(app) {
     this.app = app;
     this.people = new People();
+    this.roster = new Roster(this.people);
     this.menuOpen = false;
     this.warned = false;
     this.saved = '';
@@ -67,13 +75,14 @@ export const dangerzone = {
     this.photo = this.photo || document.createElement('canvas');
     this.glow = this.glow || document.createElement('canvas');
     this.stripes = null;
+    app.tracker.wantAll = true; // everybody needs a skeleton, to join and to be followed
     this.level = 1;
     this.change = 0;     // +1 or -1: which way the level last went, for the counter
     this.changedAt = 0;
     this.wait();
   },
 
-  exit(app) { app.tracker.wantSnap = false; },
+  exit(app) { app.tracker.wantSnap = app.tracker.wantAll = false; },
 
   resize() {
     // Shapes were fitted to the old screen. A photo just stretches (see draw).
@@ -88,6 +97,7 @@ export const dangerzone = {
       { icon: '🐇', label: 'Harder' },
       { icon: '🔄', label: 'Start over' },
       { icon: '📁', label: this.app.photos.state === 'on' ? 'Stop saving' : 'Save photos' },
+      { icon: '🙋', label: 'Who plays' },
     ] : null;
   },
 
@@ -121,13 +131,14 @@ export const dangerzone = {
     else if (i === 4) this.togglePhotos(app);
     else {
       if (i === 3) { this.setLevel(1); this.best = 0; }
+      if (i === 5) this.roster.open();
       this.toggleMenu(app);
     }
   },
 
   key(k, app) {
     if (k === 'o') { this.toggleMenu(app); return true; }
-    if (this.menuOpen && /^[1-5]$/.test(k)) { this.choose(+k - 1, app); return true; }
+    if (this.menuOpen && /^[1-6]$/.test(k)) { this.choose(+k - 1, app); return true; }
     return false;
   },
 
@@ -137,6 +148,20 @@ export const dangerzone = {
     this.t = 0;
     this.shapes = [];
     this.app.tracker.wantSnap = false;
+  },
+
+  // "Who's playing?": hold up a hand to join. Nobody has to when playing with the mouse.
+  lobby(dt) {
+    const { sfx, fx } = this.app, { roster } = this;
+    for (const pl of roster.welcome(this.app, dt)) {
+      sfx.chime();
+      fx.burst(pl.head[0], pl.head[1], { count: 30, speed: 450, size: 6 });
+    }
+    if (!roster.players.length) return;
+    const left = Math.ceil(LAST_CALL - roster.sinceJoin);
+    if (left !== this.lastTick && left <= 3 && left > 0) silly.tick(sfx);
+    this.lastTick = left;
+    if (left <= 0) { roster.done = true; this.wait(); }
   },
 
   startLevel() {
@@ -160,7 +185,7 @@ export const dangerzone = {
       const r = body.mouse.r;
       return [{ x: body.mouse.x, w: r * 2.6, blob: { y: body.mouse.y, r } }];
     }
-    return this.people.list.map((pl) => ({ x: pl.nose[0], w: pl.data.sw * 1.7, top: pl.data.top, sw: pl.data.sw, floor: H }));
+    return this.roster.visible.map((pl) => ({ x: pl.nose[0], w: pl.data.sw * 1.7, top: pl.data.top, sw: pl.data.sw, floor: H }));
   },
 
   update(dt, app) {
@@ -178,9 +203,16 @@ export const dangerzone = {
     }
     this.t += dt;
     const news = this.refreshMask();
+    if (tracker.ready) {
+      this.roster.follow(app);
+      if (!this.roster.done && this.phase !== 'lobby') { this.wait(); this.phase = 'lobby'; }
+    }
 
-    if (this.phase === 'wait') {
-      if (!this.someone()) this.t = 0;
+    if (this.phase === 'lobby') this.lobby(dt);
+    else if (this.phase === 'wait') {
+      this.awayT = this.someone() ? 0 : (this.awayT || 0) + dt;
+      if (tracker.ready && this.awayT > AWAY) { this.awayT = 0; this.roster.open(); }
+      else if (!this.someone()) this.t = 0;
       else if (this.t > 0.6) this.startLevel();
     } else if (this.phase === 'count') {
       if (news) this.touching = this.judge();
@@ -207,9 +239,23 @@ export const dangerzone = {
     if (this.someone()) this.startLevel(); else this.wait();
   },
 
-  someone() { return this.people.list.length > 0 && (this.app.tracker.ready || this.app.body.mouse.x >= 0) || this.bodyPart > 0.02; },
+  // Is a player there? The mask alone will do if there's nobody else it could be.
+  someone() {
+    const { tracker, body } = this.app;
+    if (!tracker.ready) return body.mouse.x >= 0;
+    return this.roster.anyone || (this.bodyPart > 0.02 && !this.roster.owner(tracker));
+  },
 
   // -------------------------------------------------------------- judging
+  // No player in the newest frame? The skeleton decides; without one, a mask that can only be theirs.
+  nobodyThere() {
+    const { tracker: t } = this.app;
+    if (!t.ready) return this.bodyPart < NOBODY;
+    const playing = new Set(this.roster.visible.map((pl) => pl.id));
+    if (t.persons.some((p) => playing.has(p.id) && p.lastSeen > t.lastResult - 300)) return false;
+    return this.bodyPart < NOBODY || !!this.roster.owner(t);
+  },
+
   // The newest body mask, 0..255 per cell over the whole camera picture. Without
   // a camera, the mouse is a round player.
   refreshMask() {
@@ -235,14 +281,15 @@ export const dangerzone = {
     return true;
   },
 
-  // The mask can miss a thin arm far from the camera, so also take points along each
-  // arm and leg that the body tracker is sure of: { x, y, slack }. Its points trail
+  // The mask can miss a thin arm, or somebody far from the camera altogether, so also
+  // take points along each part of the body that the body tracker is sure of: { x, y, slack }. Its points trail
   // fast movement a little; slack is how far off one could be.
   limbPoints() {
     const { tracker: t, body, H } = this.app, out = [];
     if (!t.ready) return out;
-    for (const { pts, lastSeen } of t.persons) {
-      if (lastSeen < t.lastResult) continue; // not seen in the newest frame
+    const playing = new Set(this.roster.visible.map((pl) => pl.id));
+    for (const { id, pts, lastSeen } of t.persons) {
+      if (lastSeen < t.lastResult || !playing.has(id)) continue; // not seen in the newest frame, or not playing
       for (const [a, b] of LIMBS) {
         const p = pts[a], q = pts[b];
         if (p.vis < 0.6 || q.vis < 0.6) continue;
@@ -262,6 +309,8 @@ export const dangerzone = {
   judge(paint) {
     const { body } = this.app, { mask: m, mw, mh } = this;
     const sx = mw / body.dw, sy = mh / body.dh;
+    // With bystanders in view, only the players' part of the mask counts.
+    const ours = this.app.tracker.ready ? this.roster.owner(this.app.tracker) : null;
     const limbs = this.limbPoints(), dot = Math.max(2, Math.round(this.app.H * 0.018 * sy));
     return this.shapes.map((s) => {
       // The mask's edge is a little soft, so a hair's breadth over the line is forgiven.
@@ -275,7 +324,7 @@ export const dangerzone = {
           const x1 = Math.min(mw - 2, Math.floor(cross[c + 1]));
           for (let x = Math.max(1, Math.ceil(cross[c])); x <= x1; x++) {
             const i = y * mw + x;
-            if (m[i] <= PERSON) continue;
+            if (m[i] <= PERSON || (ours && !ours((x + 0.5) / mw, (y + 0.5) / mh))) continue;
             if (paint) paint(i);
             // Only cells with body all around count, so stray specks don't.
             if (m[i - 1] > PERSON && m[i + 1] > PERSON && m[i - mw] > PERSON && m[i + mw] > PERSON) n++;
@@ -303,7 +352,7 @@ export const dangerzone = {
     const { app } = this, { W, H, body, tracker, sfx } = app;
     if (sfx.allow(12)) { sfx.noiseBurst(0.05, 0.7, 4000, 0.8); sfx.noiseBurst(0.09, 0.6, 2200, 0.8, 0.09); }
     this.refreshMask();
-    if (this.bodyPart < NOBODY) { app.say('Nobody in the photo! Everyone has to be in view'); this.wait(); return; }
+    if (this.nobodyThere()) { app.say('No players in the photo! Everyone has to be in view'); this.wait(); return; }
 
     const p = this.photo, g = p.getContext('2d');
     p.width = W; p.height = H;
@@ -382,7 +431,10 @@ export const dangerzone = {
     else {
       if (!app.tracker.ready && !app.tracker.cameraOn) this.drawMousePlayer(ctx);
       this.shapes.forEach((s, i) => this.drawShape(ctx, s, this.touching[i] ? 'touched' : 'live'));
-      if (!this.menuOpen) this.drawCountdown(ctx);
+      if (!this.menuOpen) {
+        if (app.tracker.ready) this.drawPlayers(ctx);
+        this.drawCountdown(ctx);
+      }
     }
     if (this.menuOpen) {
       bigText(ctx, 'Paused', W / 2, H * 0.36, H * 0.09);
@@ -391,10 +443,45 @@ export const dangerzone = {
     this.drawLevel(ctx);
   },
 
+  // A coloured arrow over everyone who's playing; in the waiting room also who isn't yet.
+  drawPlayers(ctx) {
+    const { H } = this.app, lobby = this.phase === 'lobby';
+    for (const pl of this.people.list) {
+      const [x] = pl.head, size = Math.max(H * 0.035, Math.min(H * 0.06, pl.sw * 0.3));
+      const y = Math.max(H * (lobby ? 0.33 : 0.04), pl.head[1] - size * 0.6);
+      if (pl.data.player) {
+        ctx.fillStyle = pl.color;
+        ctx.strokeStyle = 'rgba(20,10,50,0.9)';
+        ctx.lineWidth = H * 0.006;
+        ctx.beginPath(); ctx.moveTo(x - size * 0.5, y); ctx.lineTo(x + size * 0.5, y); ctx.lineTo(x, y + size * 0.6); ctx.closePath();
+        ctx.stroke(); ctx.fill();
+        if (lobby) bigText(ctx, `Player ${pl.data.player} ✓`, x, y - size * 0.7, size, pl.color);
+      } else if (lobby) {
+        const r = size * 0.9;
+        ctx.fillStyle = 'rgba(20,14,50,0.75)';
+        ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+        if (pl.data.raise > 0) {
+          ctx.strokeStyle = '#3dffa2'; ctx.lineWidth = r * 0.25;
+          ctx.beginPath(); ctx.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + pl.data.raise * Math.PI * 2); ctx.stroke();
+        }
+        ctx.font = `${r}px ${EMOJI_FONT}`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#fff';
+        ctx.fillText('✋', x, y + r * 0.06);
+      }
+    }
+  },
+
   drawCountdown(ctx) {
     const { W, H } = this.app;
+    if (this.phase === 'lobby') {
+      const n = this.roster.players.length, left = Math.ceil(LAST_CALL - this.roster.sinceJoin);
+      bigText(ctx, "Who's playing?", W / 2, H * 0.15, H * 0.09, '#ffd60a');
+      bigText(ctx, n ? `${n} ${n === 1 ? 'player' : 'players'}  •  anyone else? Starting in ${Math.max(1, left)}` : 'Hold a hand up high to join', W / 2, H * 0.24, H * 0.05);
+      return;
+    }
     if (this.phase === 'wait') {
-      if (!this.someone()) bigText(ctx, this.app.tracker.ready ? 'Step into view to play!' : 'Move the mouse to play!', W / 2, H * 0.2, H * 0.07);
+      if (!this.someone()) bigText(ctx, this.app.tracker.ready ? 'Players, step into view!' : 'Move the mouse to play!', W / 2, H * 0.2, H * 0.07);
       return;
     }
     if (this.phase !== 'count') return;

@@ -16,6 +16,7 @@
 
 import { FilesetResolver, ImageSegmenter, PoseLandmarker, FaceDetector, FaceLandmarker, ObjectDetector } from '../../vendor/mediapipe/vision_bundle.mjs';
 import { Spotter, SPOT_MIN } from './spotter.js';
+import { CloseUps, CLOSE_UPS, sameBody } from './closeup.js';
 
 const GRID_W = 160; // collision grid resolution (height follows camera aspect)
 const POSE_MODELS = { full: 'models/pose_landmarker_full.task', lite: 'models/pose_landmarker_lite.task' };
@@ -107,6 +108,7 @@ export class TrackEngine {
     // Face mesh (face swap): 478 points per face, tracked on the same camera frame
     // the page then draws (snap), so the picture and the faces always line up.
     this.wantMesh = false;
+    this.wantAll = false;    // give everybody a skeleton, also those the normal tracker misses (closeup.js)
     this.meshes = [];        // [{id, pts: Float32Array(x,y,...) normalized mirrored, cx, cy, w, lastSeen}]
     this.nextMeshId = 1;
     this.meshFrame = 0;
@@ -246,6 +248,7 @@ export class TrackEngine {
     for (const m of [this.segmenter, this.faceDet, this.mesher]) this.retire(m);
     this.closeTiles(this.tiles || []);
     if (this.spotHelper) this.spotHelper.close();
+    if (this.closeUps) this.closeUps.close();
     if (this.finder) this.finder.close();
   }
 
@@ -384,12 +387,7 @@ export class TrackEngine {
     const keep = [];
     for (const f of found) {
       const P = f.pts;
-      const sw = Math.max(0.02, Math.hypot(P[11].x - P[12].x, P[11].y - P[12].y));
-      const dup = keep.some((k) => {
-        const K = k.pts;
-        const d = Math.hypot(P[0].x - K[0].x, P[0].y - K[0].y) + Math.hypot(P[11].x - K[11].x, P[11].y - K[11].y) + Math.hypot(P[12].x - K[12].x, P[12].y - K[12].y);
-        return d / 3 < sw * 0.6;
-      });
+      const dup = keep.some((k) => sameBody(P, k.pts));
       if (!dup) keep.push(f);
     }
     return keep.slice(0, this.maxPeople).map((f) => f.pts);
@@ -426,6 +424,7 @@ export class TrackEngine {
 
     // Pose. In big group mode the helpers work on it while the rest carries on here.
     const looking = this.detectPoses(frame, now).then((list) => ({ list }), (error) => ({ error }));
+    const closer = this.lookCloser(frame, now);
 
     // Segmentation on a small mirrored copy of the frame.
     const c = this.segCtx, cw = this.segCanvas.width, ch = this.segCanvas.height;
@@ -455,7 +454,10 @@ export class TrackEngine {
       const { list, error } = await looking;
       if (error) throw error;
       this.checkPoseSpeed(this.lookMs);
-      this.ingestPoses(list, dt, now);
+      const all = [...list];
+      for (const P of await closer) if (!all.some((K) => sameBody(P, K))) all.push(P);
+      if (this.closeUps) this.closeUps.plan(list, this.finderBoxes(now), now);
+      this.ingestPoses(all.slice(0, Math.max(this.maxPeople, list.length)), dt, now);
     } catch (e) { failed = e; }
 
     // With the newest skeletons known, keep only the parts of the outline that are people.
@@ -479,9 +481,37 @@ export class TrackEngine {
       spots: this.spotter ? this.spotter.boxes.map(({ x, y, w, h, score, person }) => ({ x, y, w, h, score, person })) : [],
       info: {
         poseModel: this.poseModel, grid: this.grid, numPoses: this.numPoses, poseMs: this.poseMs || 0,
-        delegate: this.delegate, meshReady: !!this.mesher, spotMs: this.spotter && this.spotter.working(now) ? this.spotter.ms : -1, cost: performance.now() - t0,
+        delegate: this.delegate, closeUps: this.closeUps ? this.closeUps.slots.filter((s) => s.found).length : 0, meshReady: !!this.mesher, spotMs: this.spotter && this.spotter.working(now) ? this.spotter.ms : -1, cost: performance.now() - t0,
       },
     };
+  }
+
+  // Skeletons of people the normal tracker misses. Starts its helper when first wanted.
+  async lookCloser(frame, now) {
+    const wanted = this.wantAll && this.opts.helpers && this.spotter && !this.group;
+    if (!wanted) {
+      if (this.closeUps) { this.closeUps.close(); this.closeUps = null; }
+      return [];
+    }
+    if (this.closeUps) return this.closeUps.look(frame, this.vw, this.vh, now);
+    if (this.closeUpsLoading || this.closeUpsFailed) return [];
+    this.closeUpsLoading = true;
+    const helper = new TileHelper((why) => { if (this.closeUps) this.closeUps.failed = true; console.warn('close-ups:', why); });
+    helper.count = CLOSE_UPS;
+    helper.load(this.opts, 'lite').then(() => {
+      if (this.closed) helper.close(); else this.closeUps = new CloseUps(helper, makeCanvas);
+    }).catch((e) => {
+      console.warn('close-ups failed to load, carrying on without them', e);
+      helper.close();
+      this.closeUpsFailed = true;
+    }).finally(() => { this.closeUpsLoading = false; });
+    return [];
+  }
+
+  // The person finder's people, unmirrored.
+  finderBoxes(now) {
+    if (!this.spotter.working(now)) return [];
+    return this.spotter.boxes.filter((b) => b.person).map(({ x, y, w, h }) => ({ x: 1 - x - w, y, w, h }));
   }
 
   ingestMask(data, cw, ch) {

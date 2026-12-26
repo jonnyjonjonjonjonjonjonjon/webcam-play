@@ -3,16 +3,19 @@
 // so it can run in a background worker (js/track/worker.js, the normal way) or, if
 // that fails, on the page itself. js/tracker.js feeds it frames and reads results.
 //
-// Two MediaPipe models run on every frame:
+// Two MediaPipe models run on every frame, and a third checks on them:
 //  - Selfie segmenter: a person/not-person mask for everyone in view. This is the
 //    "body as collider": particles and balloons bounce off it.
 //  - Pose landmarker: skeleton points for up to 8 people. Used for hands (menu
 //    hovering, swats), body velocity (hit strength) and clap detection.
+//  - Person finder, a few times a second: keeps furniture and pets from counting as
+//    people. See spotter.js.
 //
 // Everything that comes out is in *mirrored* space, so it lines up with the
 // mirrored video the players see.
 
-import { FilesetResolver, ImageSegmenter, PoseLandmarker, FaceDetector, FaceLandmarker } from '../../vendor/mediapipe/vision_bundle.mjs';
+import { FilesetResolver, ImageSegmenter, PoseLandmarker, FaceDetector, FaceLandmarker, ObjectDetector } from '../../vendor/mediapipe/vision_bundle.mjs';
+import { Spotter, SPOT_MIN } from './spotter.js';
 
 const GRID_W = 160; // collision grid resolution (height follows camera aspect)
 const POSE_MODELS = { full: 'models/pose_landmarker_full.task', lite: 'models/pose_landmarker_lite.task' };
@@ -122,7 +125,9 @@ export class TrackEngine {
     this.motion = new Float32Array(n);
     this.segCanvas.width = this.gw * 2;
     this.segCanvas.height = this.gh * 2;
-    this.fineMask = new Uint8Array(this.gw * this.gh * 4);
+    this.fineMask = new Uint8Array(n * 4);
+    this.rawMask = new Float32Array(n * 4); // the outline before the spotter's check
+    this.gate = new Uint8Array(n).fill(1);  // where bodies can be
   }
 
   // Load the models and run each once on a blank picture, so the slow first run
@@ -137,12 +142,55 @@ export class TrackEngine {
       outputConfidenceMasks: true,
       outputCategoryMask: false,
     }));
-    await this.setGroupMode(!!this.opts.group);
+    await Promise.all([this.setGroupMode(!!this.opts.group), this.loadSpotter()]);
     if (!this.tiles || !this.tiles.length) throw new Error('no body tracker could be loaded');
     const blank = makeCanvas(this.vw, this.vh);
     blank.getContext('2d').fillRect(0, 0, this.vw, this.vh);
     this.segmenter.segmentForVideo(this.segCanvas, 1, () => {});
     await this.detectPoses(blank, 1);
+  }
+
+  // The person finder gets a helper worker of its own, on the processor, so it takes no time
+  // from the other models. Without workers it runs right here.
+  async loadSpotter() {
+    if (this.opts.nospot) return;
+    let look;
+    try {
+      if (this.opts.helpers) {
+        const helper = new Helper((why) => { if (this.spotter) this.spotter.failed = true; console.warn('person finder:', why); });
+        this.spotHelper = helper;
+        await helper.start({ type: 'spotter' });
+        look = (canvas, now) => { const pic = canvas.transferToImageBitmap(); return helper.ask({ type: 'spot', frame: pic, now }, [pic]); };
+      } else {
+        await this.makeFinder();
+        look = async (canvas, now) => this.findPeople(canvas, now);
+      }
+      if (this.closed) { if (this.spotHelper) this.spotHelper.close(); return; }
+      this.spotter = new Spotter(look, makeCanvas);
+    } catch (e) {
+      console.warn('person finder failed to load, carrying on without it', e);
+      if (this.spotHelper) this.spotHelper.close();
+    }
+  }
+
+  // In the spotter's helper worker (or on the page): the person finder itself.
+  async makeFinder() {
+    this.base = new URL('../../', import.meta.url).href;
+    this.fileset = this.fileset || await FilesetResolver.forVisionTasks(this.base + 'vendor/mediapipe/wasm');
+    this.finder = await ObjectDetector.createFromOptions(this.fileset, {
+      baseOptions: { modelAssetPath: this.base + 'models/person_finder.tflite', delegate: 'CPU' },
+      runningMode: 'VIDEO',
+      categoryAllowlist: ['person'],
+      scoreThreshold: SPOT_MIN,
+      maxResults: 12,
+    });
+    this.finder.detectForVideo(makeCanvas(480, 270).getContext('2d').canvas, 1);
+  }
+
+  findPeople(pic, now) {
+    const { width: w, height: h } = pic;
+    return this.finder.detectForVideo(pic, now).detections.map(({ boundingBox: b, categories }) => (
+      { x: b.originX / w, y: b.originY / h, w: b.width / w, h: b.height / h, score: categories[0].score }));
   }
 
   // Make a model on the graphics chip, or on the processor if that doesn't work.
@@ -197,6 +245,8 @@ export class TrackEngine {
     this.closed = true;
     for (const m of [this.segmenter, this.faceDet, this.mesher]) this.retire(m);
     this.closeTiles(this.tiles || []);
+    if (this.spotHelper) this.spotHelper.close();
+    if (this.finder) this.finder.close();
   }
 
   makePose(kind, numPoses) {
@@ -371,7 +421,8 @@ export class TrackEngine {
     const t0 = performance.now();
     const dt = this.lastTrackTime ? Math.min(0.2, Math.max(0.001, (now - this.lastTrackTime) / 1000)) : 1 / 30;
     this.lastTrackTime = now;
-    let failed = null;
+    let failed = null, outlined = false;
+    if (this.spotter) this.spotter.offer(frame, vw, vh, now);
 
     // Pose. In big group mode the helpers work on it while the rest carries on here.
     const looking = this.detectPoses(frame, now).then((list) => ({ list }), (error) => ({ error }));
@@ -387,7 +438,7 @@ export class TrackEngine {
     try {
       this.segmenter.segmentForVideo(this.segCanvas, now, (res) => {
         const m = res.confidenceMasks && res.confidenceMasks[0];
-        if (m) this.ingestMask(m.getAsFloat32Array(), cw, ch);
+        if (m) { this.rawMask.set(m.getAsFloat32Array()); outlined = true; }
       });
     } catch (e) { failed = e; }
 
@@ -407,6 +458,11 @@ export class TrackEngine {
       this.ingestPoses(list, dt, now);
     } catch (e) { failed = e; }
 
+    // With the newest skeletons known, keep only the parts of the outline that are people.
+    const people = this.persons.filter((p) => p.real);
+    if (this.spotter) this.spotter.fillGate(this.gate, this.gw, this.gh, people.filter((p) => now - p.lastSeen < 700), vw / vh, now);
+    if (outlined) this.ingestMask(this.rawMask, cw, ch);
+
     if (failed) {
       if (!this.failures) console.warn('tracking failed on a frame', failed);
       if (++this.failures === BROKEN_AFTER) this.onBroken(String(failed && failed.message || failed));
@@ -415,14 +471,15 @@ export class TrackEngine {
     return {
       now, gw: this.gw, gh: this.gh, frameW: cw, frameH: ch,
       mask: this.mask.slice(), motion: this.motion.slice(), fineMask: this.fineMask.slice(), framePx: this.framePx,
-      persons: this.persons.map(packPerson),
+      persons: people.map(packPerson),
       claps: this.claps.splice(0),
       faces: this.wantFaces ? this.faces : [],
       meshes: this.wantMesh ? this.meshes : [],
       nextId: this.nextPersonId,
+      spots: this.spotter ? this.spotter.boxes.map(({ x, y, w, h, score, person }) => ({ x, y, w, h, score, person })) : [],
       info: {
         poseModel: this.poseModel, grid: this.grid, numPoses: this.numPoses, poseMs: this.poseMs || 0,
-        delegate: this.delegate, meshReady: !!this.mesher, cost: performance.now() - t0,
+        delegate: this.delegate, meshReady: !!this.mesher, spotMs: this.spotter && this.spotter.working(now) ? this.spotter.ms : -1, cost: performance.now() - t0,
       },
     };
   }
@@ -432,15 +489,17 @@ export class TrackEngine {
     const tmp = this.prevMask;
     this.prevMask = this.mask;
     this.mask = tmp;
-    const m = this.mask, p = this.prevMask, mo = this.motion, fine = this.fineMask;
-    for (let i = 0; i < fine.length; i++) fine[i] = data[i] * 255; // full detail, for cut-outs
+    const m = this.mask, p = this.prevMask, mo = this.motion, fine = this.fineMask, gate = this.gate;
     for (let gy = 0; gy < gh; gy++) {
       const sy = gy * 2;
       for (let gx = 0; gx < gw; gx++) {
         const sx = gx * 2;
         const i0 = sy * cw + sx;
-        const val = (data[i0] + data[i0 + 1] + data[i0 + cw] + data[i0 + cw + 1]) * 0.25;
-        const i = gy * gw + gx;
+        const i = gy * gw + gx, on = gate[i];
+        const val = on * (data[i0] + data[i0 + 1] + data[i0 + cw] + data[i0 + cw + 1]) * 0.25;
+        // full detail, for cut-outs
+        fine[i0] = on * data[i0] * 255; fine[i0 + 1] = on * data[i0 + 1] * 255;
+        fine[i0 + cw] = on * data[i0 + cw] * 255; fine[i0 + cw + 1] = on * data[i0 + cw + 1] * 255;
         m[i] = val;
         const d = Math.abs(val - p[i]);
         mo[i] = Math.max(d, mo[i] * 0.6);
@@ -534,7 +593,8 @@ export class TrackEngine {
       }
       if (cols[li]) person.col = person.col ? person.col.map((c, k) => c * 0.9 + cols[li][k] * 0.1) : cols[li];
       person.lastSeen = now;
-      this.detectClap(person, now);
+      person.real = !this.spotter || this.spotter.agrees(person, now);
+      if (person.real) this.detectClap(person, now);
       next.push(person);
     }
     // People not seen this frame stay for a moment (frozen, slowing down) so a one-frame
@@ -721,17 +781,16 @@ export class TrackEngine {
   }
 }
 
-// A helper worker (js/track/worker.js again) running the trackers of up to 4 tiles.
-class TileHelper {
+// A helper worker (js/track/worker.js again) that answers questions one by one.
+class Helper {
   constructor(onBroken) {
-    this.count = 0;
     this.waiting = new Map(); // question number -> its promise
     this.asked = 0;
     this.worker = new Worker(new URL('./worker.js', import.meta.url));
     const broken = (why) => {
       for (const w of this.waiting.values()) w.fail(new Error(why));
       this.waiting.clear();
-      if (this.up) onBroken(why); // while still loading, load() failing is enough
+      if (this.up) onBroken(why); // while still loading, start() failing is enough
     };
     this.worker.onmessage = ({ data }) => {
       if (data.type === 'broken') { broken(data.reason); return; }
@@ -750,13 +809,11 @@ class TileHelper {
     });
   }
 
-  async load(opts, kind) {
-    const delegate = await this.ask({ type: 'tiles', opts, kind, count: this.count });
+  async start(msg) {
+    const answer = await this.ask(msg);
     this.up = true;
-    return delegate;
+    return answer;
   }
-
-  detect(slot, frame, now) { return this.ask({ type: 'tile', slot, frame, now }, [frame]); }
 
   close() {
     this.up = false;
@@ -764,6 +821,13 @@ class TileHelper {
     for (const w of this.waiting.values()) w.done([]); // nobody will answer these any more
     this.waiting.clear();
   }
+}
+
+// Runs the skeleton trackers of up to 4 tiles.
+class TileHelper extends Helper {
+  constructor(onBroken) { super(onBroken); this.count = 0; }
+  load(opts, kind) { return this.start({ type: 'tiles', opts, kind, count: this.count }); }
+  detect(slot, frame, now) { return this.ask({ type: 'tile', slot, frame, now }, [frame]); }
 }
 
 // People travel between the worker and the page as plain numbers: x, y, vx, vy, vis per point.

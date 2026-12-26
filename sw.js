@@ -17,11 +17,12 @@ const BIG_FILES = [
   'models/selfie_segmenter.tflite',
   'models/pose_landmarker_full.task',
   'models/pose_landmarker_lite.task',
+  'models/person_finder.tflite',
   'models/blaze_face_short_range.tflite',
   'models/face_landmarker.task',
   'fonts/baloo2-latin.woff2',
 ];
-const APP_FILES = ['./', 'css/style.css', 'js/main.js', 'js/track/worker.js', 'js/track/engine.js'];
+const APP_FILES = ['./', 'css/style.css', 'js/main.js', 'js/track/worker.js', 'js/track/engine.js', 'js/track/spotter.js'];
 const isBig = (path) => /\/(vendor|models|fonts)\//.test(path);
 
 self.addEventListener('install', (e) => {

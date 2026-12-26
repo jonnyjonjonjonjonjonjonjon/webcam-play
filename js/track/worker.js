@@ -7,7 +7,9 @@
 // Messages out: {type:'loaded'} {type:'result', r} {type:'broken', reason}
 //
 // In big group mode it starts helpers: this same file again, each tracking up to 4 tiles.
+// Another helper runs the person finder (spotter.js).
 // Helper messages in: {type:'tiles', opts, kind, count, n} {type:'tile', slot, frame, now, n}
+//                     {type:'spotter', n} {type:'spot', frame, now, n}
 // and out: {n, answer} or {type:'broken', reason}
 
 'use strict';
@@ -52,6 +54,15 @@ self.onmessage = async ({ data }) => {
       const res = engine.tiles[data.slot].lm.detectForVideo(data.frame, data.now);
       data.frame.close();
       self.postMessage({ n: data.n, answer: res.landmarks || [] });
+    } else if (data.type === 'spotter') {
+      const { TrackEngine } = await import('./engine.js');
+      engine = new TrackEngine({}, broken);
+      await engine.makeFinder();
+      self.postMessage({ n: data.n, answer: true });
+    } else if (data.type === 'spot') {
+      const answer = engine.findPeople(data.frame, data.now);
+      data.frame.close();
+      self.postMessage({ n: data.n, answer });
     } else if (data.type === 'close') {
       if (engine) engine.close();
       self.close();

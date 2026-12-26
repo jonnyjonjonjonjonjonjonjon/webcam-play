@@ -114,6 +114,10 @@ web server (`python3 -m http.server`) and go to `http://localhost:8000`.
   used as a collider), pose landmarker (hands, limb speed, clap detection) and faces. It
   runs in a background worker (`js/track/worker.js`) so drawing never waits for it, and is
   restarted if it crashes or hangs, falling back to running on the page.
+- `js/track/spotter.js`: stops furniture and pets counting as people. The outline and
+  skeleton models can both see a person in a sofa, so a person finder (EfficientDet) looks
+  a few times a second and only what it agrees with counts. Press **D** to see its boxes:
+  green counts as a person, grey doesn't.
 - `sw.js`: keeps a copy of the app on the computer, so it opens fast and works offline.
   If a file in `models`, `vendor` or `fonts` changes, raise the number in `BIG` there.
 - `js/main.js`: app shell, home menu, hand-hover buttons, main loop. Lowers the drawing
@@ -140,5 +144,5 @@ web server (`python3 -m http.server`) and go to `http://localhost:8000`.
 
 URL options: `#snow`, `#confetti`, `#balloons`, `#bubbles`, `#paint`, `#statue`,
 `#butterflies`, `#slice`, `#asteroids`, `#pinata`, `#dangerzone`, `#battle`, `#party` open a game
-directly; `?pose=lite` or `?pose=full` picks the body-tracking model (normally automatic); `?group` starts in big group mode (also the **G** key: the view is split into tiles to find up to 8 people, and a slow computer uses fewer tiles); `?people=6` sets the most people tracked; `?cpu` forces CPU tracking for testing; `?noworker` tracks on the page instead of in the background; `?sw` turns on the offline copy on localhost; `?demo` uses the demo beat instead of the microphone; `?cycle=30` changes party scene every 30 s; `?autostart` skips the start screen; `?mouse` skips the camera;
+directly; `?pose=lite` or `?pose=full` picks the body-tracking model (normally automatic); `?group` starts in big group mode (also the **G** key: the view is split into tiles to find up to 8 people, and a slow computer uses fewer tiles); `?people=6` sets the most people tracked; `?cpu` forces CPU tracking for testing; `?nospot` switches the person finder off; `?noworker` tracks on the page instead of in the background; `?sw` turns on the offline copy on localhost; `?demo` uses the demo beat instead of the microphone; `?cycle=30` changes party scene every 30 s; `?autostart` skips the start screen; `?mouse` skips the camera;
 `?nofs` skips full screen.
